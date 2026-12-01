@@ -309,7 +309,6 @@ mod tests {
         assert_eq!(a.species, b.species);
         assert_eq!(a.radii, b.radii);
         assert_eq!(a.sing, b.sing);
-        assert_eq!(a.rg, b.rg);
         let p = MolParams { rmsd_tol: 0.1, allow_reflection: false };
         assert_eq!(match_mol(&a, &a, &p, false), match_mol(&b, &a, &p, false));
     }

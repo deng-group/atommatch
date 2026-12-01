@@ -197,8 +197,7 @@ impl CoreMatcher {
     fn group(&self, py: Python<'_>, structs: Vec<XIn>) -> PyResult<Vec<usize>> {
         let preps = self.resolve(py, structs)?;
         let params = self.params;
-        let w = crate::lattice::window(&params, &self.prep);
-        Ok(py.detach(|| batch::group(&preps, |r, i| match_prepared(r, i, &params, true).is_some(), w)))
+        Ok(py.detach(|| batch::group(&preps, |r, i| match_prepared(r, i, &params, true).is_some())))
     }
 }
 
@@ -212,9 +211,7 @@ pub struct CoreIndex {
 impl CoreIndex {
     #[new]
     fn new(matcher: Py<CoreMatcher>) -> Self {
-        let m = matcher.get();
-        let w = crate::lattice::window(&m.params, &m.prep);
-        Self { matcher, index: Index::new(w) }
+        Self { matcher, index: Index::default() }
     }
 
     fn add(&mut self, py: Python<'_>, structs: Vec<XIn>) -> PyResult<()> {
@@ -433,8 +430,7 @@ impl CoreMolMatcher {
     fn group(&self, py: Python<'_>, mols: Vec<MIn>) -> PyResult<Vec<usize>> {
         let preps = resolve_mols(py, mols)?;
         let params = self.params;
-        let w = Some(crate::molecule::mol_window(&params));
-        Ok(py.detach(|| batch::group(&preps, |r, i| fit_mol(r, i, &params), w)))
+        Ok(py.detach(|| batch::group(&preps, |r, i| fit_mol(r, i, &params))))
     }
 }
 
@@ -448,8 +444,7 @@ pub struct CoreMolIndex {
 impl CoreMolIndex {
     #[new]
     fn new(matcher: Py<CoreMolMatcher>) -> Self {
-        let w = Some(crate::molecule::mol_window(&matcher.get().params));
-        Self { matcher, index: Index::new(w) }
+        Self { matcher, index: Index::default() }
     }
 
     fn add(&mut self, py: Python<'_>, mols: Vec<MIn>) -> PyResult<()> {

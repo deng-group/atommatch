@@ -95,16 +95,6 @@ integer determinant first, so the inner loop has no `acos` calls.
   the first matching representative (`position_first`, so results are deterministic).
 - `Index`: composition-keyed map of prepared structures; queries scan their bucket
   in parallel.
-- **Neighbour windows.** Within a bucket, items are also kept sorted by a scalar
-  invariant that cannot differ much between matching structures. A query only
-  considers stored items inside that window, and the result is the same as comparing
-  with every item. For crystals (with `scale=True`) the invariant is ln λ₁. From the
-  lattice bounds above, a match needs ln λ₁(A) − 2 ln(1 + `ltol`) − d(A) ≤ ln λ₁(B) ≤
-  ln λ₁(A) + ln(1 + `ltol`), where d(A) = ln(λ₁λ₂λ₃/V) ≥ 0 is A's orthogonality
-  defect. For molecules it is the radius of gyration, since |R_g(A) − R_g(B)| ≤ RMSD.
-  With the default tolerances these windows are wide, so they mostly help sets with
-  a broad spread of cell shapes or molecular sizes. When a window would cover most of
-  a bucket, the bucket is scanned in parallel with a cheap window check instead.
 - **Saving.** `Index.save` writes each prepared cell (reduced lattice, sorted
   fractional coordinates, species) or centred molecule, plus the matcher settings, in
   a small binary format. `Index.load` rebuilds the derived data (minima, lattice-vector

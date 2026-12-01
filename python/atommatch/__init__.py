@@ -292,10 +292,8 @@ class Index:
 
     Notes
     -----
-    Stored structures are kept sorted by a cheap invariant (the shortest lattice
-    vector for crystals, the radius of gyration for molecules), and a query is only
-    compared with stored structures whose invariant could match. Results are the
-    same as comparing with every stored structure.
+    Stored structures are bucketed by composition; a query is compared, in parallel,
+    with every stored structure of its composition.
 
     Examples
     --------

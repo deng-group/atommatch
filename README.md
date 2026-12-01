@@ -141,7 +141,7 @@ Batch work runs on all cores. Set `RAYON_NUM_THREADS` to limit it on shared node
 2. **Search lattices.** Reject the pair at once if its successive minima cannot agree within `ltol`. Otherwise pick, from the cached vectors, the integer combinations whose lengths and angles match the other cell within `ltol` and `angle_tol`. Lattices that are equivalent under the structure's own point group are searched once (a cubic structure has 48 such lattices).
 3. **Match sites.** For each candidate lattice, anchor on one atom of the rarest element, reject most translations with a cheap distance screen, assign atoms element by element, refine the translation, and accept if every atom lies within `stol`.
 
-For grouping and `Index` queries, structures are bucketed by composition and sorted by a cheap invariant, so only those that could match are compared; the results are unchanged.
+For grouping and `Index` queries, structures are bucketed by composition, and only structures with the same composition are compared.
 
 Molecules are centred, then compared with exact lower bounds on the RMSD (sorted radii and singular values per element) that reject most non-matching pairs without any search. The rest are aligned from anchor-atom pairs, alternating optimal assignment (Hungarian) and optimal rotation (Kabsch).
 

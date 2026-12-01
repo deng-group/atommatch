@@ -40,18 +40,6 @@ pub fn minima_compatible(a: &Prepared, b: &Prepared, p: &MatchParams) -> bool {
     (0..3).all(|k| b.minima[k] * f * f * pa >= vb * a.minima[k] * (1.0 - 1e-12))
 }
 
-/// Neighbour window for grouping and `Index` search, from `minima_compatible` with k = 1:
-/// ln l1(B) <= ln l1(A) + ln(1 + ltol), and, for equal volumes,
-/// ln l1(B) >= ln l1(A) - 2 ln(1 + ltol) - reach(A). Only valid when structures are scaled
-/// to the same volume per atom (equal keys then mean equal volumes).
-pub fn window(p: &MatchParams, opt: &crate::structure::PrepOptions) -> Option<crate::batch::Window> {
-    if !opt.scale {
-        return None;
-    }
-    let l = (1.0 + p.ltol).ln() + 1e-9;
-    Some(crate::batch::Window { below: l, above: 2.0 * l })
-}
-
 /// Integer supercell matrices M (columns) such that `b.lattice * M` matches `a.lattice`
 /// within the length/angle tolerances and |det M| == 1.
 pub fn candidate_lattices(a: &Prepared, b: &Prepared, p: &MatchParams) -> Vec<Matrix3<i32>> {
@@ -199,12 +187,10 @@ mod tests {
     }
 
     #[test]
-    fn lattice_bounds_and_window_hold_under_large_strain() {
+    fn lattice_bounds_hold_under_large_strain() {
         // strains up to +-25 % per component, ltol 0.3: both sides of the minima condition
-        // and the neighbour window must hold whenever a candidate lattice exists
-        use crate::batch::Keyed;
+        // must hold whenever a candidate lattice exists
         let p = MatchParams { ltol: 0.3, stol: 0.3, angle_tol: 10.0 };
-        let w = window(&p, &OPT).unwrap();
         let mut rng = Rng(34);
         let mut with_candidates = 0;
         for trial in 0..400 {
@@ -217,17 +203,10 @@ mod tests {
                 if !candidate_lattices(r, q, &p).is_empty() {
                     with_candidates += 1;
                     assert!(minima_compatible(r, q, &p), "trial {trial}");
-                    let (cq, cr) = (q.coord(), r.coord());
-                    assert!(cr >= cq - w.below && cr <= cq + w.above + r.reach(), "trial {trial}");
                 }
             }
         }
         assert!(with_candidates >= 50, "only {with_candidates} pairs exercised the bounds");
-    }
-
-    #[test]
-    fn no_window_without_scaling() {
-        assert!(window(&P, &PrepOptions { scale: false, ..OPT }).is_none());
     }
 
     #[test]

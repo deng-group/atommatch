@@ -1,4 +1,4 @@
-"""Saving and loading indexes, pickling handles, and the neighbour-window search."""
+"""Saving and loading indexes, pickling handles, and index search against fit_matrix."""
 import pickle
 
 import numpy as np
@@ -57,7 +57,7 @@ def test_molecule_grouping_equals_full_comparison():
     assert 1 < len(set(labels)) < len(s)
 
 
-def test_windowed_index_equals_full_comparison():
+def test_index_equals_full_comparison():
     rng = np.random.default_rng(12)
     s = crystal_set(rng)
     stored, queries = s[::2], s[1::2]
