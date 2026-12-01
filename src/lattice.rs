@@ -1,5 +1,4 @@
-//! Lattice search: tolerances, the successive-minima pre-check, and the candidate
-//! bases of one lattice that match another.
+//! Lattice search: tolerances and the candidate bases of one lattice that match another.
 
 use crate::ablation::{Disabled, Technique};
 use crate::structure::Prepared;
@@ -26,21 +25,6 @@ impl Default for MatchParams {
 fn angle_deg(u: &Vector3<f64>, v: &Vector3<f64>) -> f64 {
     let c = u.dot(v) / (u.norm() * v.norm());
     c.clamp(-1.0, 1.0).acos().to_degrees()
-}
-
-/// Exact necessary condition for a lattice match: the matched B vectors are k independent
-/// vectors no longer than (1 + ltol) * lambda_k(A), so lambda_k(B) <= (1 + ltol) * lambda_k(A).
-/// Also, from Hadamard's inequality V_B <= l1 l2 l3 (B's reduced lengths),
-/// l_k(B) >= V_B / prod_{j != k} l_j(B) >= V_B / prod_{j != k} (1 + ltol) l_j(A).
-#[inline]
-pub fn minima_compatible(a: &Prepared, b: &Prepared, p: &MatchParams) -> bool {
-    let f = 1.0 + p.ltol;
-    if !(0..3).all(|k| b.minima[k] <= f * a.minima[k] * (1.0 + 1e-12)) {
-        return false;
-    }
-    let vb = b.lattice.determinant().abs();
-    let pa = a.minima[0] * a.minima[1] * a.minima[2];
-    (0..3).all(|k| b.minima[k] * f * f * pa >= vb * a.minima[k] * (1.0 - 1e-12))
 }
 
 /// Integer supercell matrices M (columns) such that `b.lattice * M` matches `a.lattice`
@@ -189,46 +173,4 @@ mod tests {
         assert!(b.minima.windows(2).all(|w| w[0] <= w[1]));
     }
 
-    #[test]
-    fn lattice_bounds_hold_under_large_strain() {
-        // strains up to +-25 % per component, ltol 0.3: both sides of the minima condition
-        // must hold whenever a candidate lattice exists
-        let p = MatchParams { ltol: 0.3, stol: 0.3, angle_tol: 10.0, disabled: Disabled::NONE };
-        let mut rng = Rng(34);
-        let mut with_candidates = 0;
-        for trial in 0..400 {
-            let x = random_xtal(&mut rng, 1 + trial % 3);
-            let mut y = disguise(&x, &unimodular(trial), &mut rng, 0.0);
-            let strain = Matrix3::identity() + Matrix3::from_fn(|_, _| 0.5 * (rng.f() - 0.5));
-            y.lattice = strain * y.lattice;
-            let (a, b) = (prepare(&x, &OPT), prepare(&y, &OPT));
-            for (r, q) in [(&a, &b), (&b, &a)] {
-                if !candidate_lattices(r, q, &p).is_empty() {
-                    with_candidates += 1;
-                    assert!(minima_compatible(r, q, &p), "trial {trial}");
-                }
-            }
-        }
-        assert!(with_candidates >= 50, "only {with_candidates} pairs exercised the bounds");
-    }
-
-    #[test]
-    fn minima_prefilter_never_rejects_a_real_match() {
-        // whenever a candidate lattice exists, the successive-minima condition must hold
-        // (pairs are random structures and their 0-10 % strained copies, so many have candidates)
-        let mut rng = Rng(32);
-        let mut with_candidates = 0;
-        for trial in 0..200 {
-            let x = random_xtal(&mut rng, 1 + trial % 4);
-            let mut y = disguise(&x, &unimodular(trial), &mut rng, 0.0);
-            let strain = Matrix3::identity() + Matrix3::from_fn(|_, _| 0.2 * (rng.f() - 0.5)) * (trial as f64 / 200.0);
-            y.lattice = strain * y.lattice;
-            let (a, b) = (prepare(&x, &OPT), prepare(&y, &OPT));
-            if !candidate_lattices(&a, &b, &P).is_empty() {
-                with_candidates += 1;
-                assert!(minima_compatible(&a, &b, &P), "trial {trial}");
-            }
-        }
-        assert!(with_candidates >= 10, "only {with_candidates} pairs exercised the condition");
-    }
 }

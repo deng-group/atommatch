@@ -138,8 +138,8 @@ Batch work runs on all cores. Set `RAYON_NUM_THREADS` to limit it on shared node
 
 ## How it works
 
-1. **Prepare each structure once.** Reduce it to its primitive cell using pure translations (no space-group search, tolerance tied to `stol` so noisy supercells still reduce), Niggli-reduce the lattice, scale to the same volume per atom, and cache its short lattice vectors and successive minima.
-2. **Search lattices.** Reject the pair at once if its successive minima cannot agree within `ltol`. Otherwise pick, from the cached vectors, the integer combinations whose lengths and angles match the other cell within `ltol` and `angle_tol`. Lattices that are equivalent under the structure's own point group are searched once (a cubic structure has 48 such lattices).
+1. **Prepare each structure once.** Reduce it to its primitive cell using pure translations (no space-group search, tolerance tied to `stol` so noisy supercells still reduce), Niggli-reduce the lattice, scale to the same volume per atom, and cache its short lattice vectors.
+2. **Search lattices.** Pick, from the cached vectors, the integer combinations whose lengths and angles match the other cell within `ltol` and `angle_tol`. Lattices that are equivalent under the structure's own point group are searched once (a cubic structure has 48 such lattices).
 3. **Match sites.** For each candidate lattice, anchor on one atom of the rarest element, reject most translations with a cheap distance screen, assign atoms element by element, refine the translation, and accept if every atom lies within `stol`.
 
 For grouping and `Index` queries, structures are bucketed by composition, and only structures with the same composition are compared.

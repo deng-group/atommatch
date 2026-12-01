@@ -13,8 +13,6 @@ pub enum Technique {
     OwnPrimitive,
     /// Per-structure cache of short lattice vectors (else enumerated for every pair).
     LatticeCache,
-    /// Successive-minima pre-check that rejects incompatible lattices.
-    MinimaFilter,
     /// 2*stol feasibility screen before assignment (else assign, refine, then test).
     Screen,
     /// Row-minimum assignment when it is a permutation (else always Hungarian).
@@ -33,7 +31,6 @@ pub enum Technique {
 pub const NAMES: &[(&str, Technique)] = &[
     ("own_primitive", Technique::OwnPrimitive),
     ("lattice_cache", Technique::LatticeCache),
-    ("minima_filter", Technique::MinimaFilter),
     ("screen", Technique::Screen),
     ("greedy_assignment", Technique::GreedyAssignment),
     ("exact_rounding", Technique::ExactRounding),

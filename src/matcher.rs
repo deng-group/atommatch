@@ -3,7 +3,7 @@
 use crate::ablation::{Disabled, Technique};
 use crate::lap;
 pub use crate::lattice::MatchParams;
-use crate::lattice::{candidate_lattices, minima_compatible};
+use crate::lattice::candidate_lattices;
 use crate::structure::Prepared;
 use crate::symmetry::distinct_lattices;
 use nalgebra::{Matrix3, Vector3};
@@ -294,7 +294,7 @@ impl<'a> Pair<'a> {
 /// Match `b` onto `a`. With `early_exit`, returns the first match found;
 /// otherwise the match with the smallest RMS displacement.
 pub fn match_prepared(a: &Prepared, b: &Prepared, p: &MatchParams, early_exit: bool) -> Option<MatchResult> {
-    if a.key != b.key || (!p.disabled.has(Technique::MinimaFilter) && !minima_compatible(a, b, p)) {
+    if a.key != b.key {
         return None;
     }
     if a.frac.is_empty() {

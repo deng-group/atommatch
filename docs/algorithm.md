@@ -20,8 +20,7 @@ pairwise search.
    [moyo](https://github.com/spglib/moyo) symmetry search.
 2. **Niggli reduction** of the lattice; fractional coordinates are transformed and wrapped.
 3. **Scaling** to a volume per atom of 1 (when `scale=True`).
-4. **Cache** the successive minima (the reduced vector lengths) and all lattice vectors
-   up to 1.6 × the longest one, sorted by length. The lattice search for every later
+4. **Cache** all lattice vectors up to 1.6 × the longest reduced vector, sorted by length. The lattice search for every later
    pair then slices this list by length instead of enumerating vectors again.
 5. **Sort sites by species.** The composition key, `(Z, count)` per species, is
    computed here and used for bucketing and instant rejection.
@@ -34,12 +33,6 @@ pairwise search.
    changes nothing.
 
 ## 2. Lattice search
-
-Before any search, an exact pre-check: the matched B vectors are k independent
-vectors no longer than (1 + `ltol`) · λₖ(A), so λₖ(B) ≤ (1 + `ltol`) · λₖ(A) for the
-successive minima λ₁ ≤ λ₂ ≤ λ₃. Hadamard's inequality, V_B ≤ λ₁λ₂λ₃(B), adds a lower
-bound: λₖ(B) ≥ V_B / ∏_{j≠k} (1 + `ltol`) λⱼ(A). Together these compare a handful
-of cached numbers.
 
 For each reduced vector of A, collect integer combinations `n` of B's vectors with
 `|B·n|` within `ltol` of its length. The search box is bounded with B's reciprocal
@@ -103,6 +96,6 @@ integer determinant first, so the inner loop has no `acos` calls.
   in parallel.
 - **Saving.** `Index.save` writes each prepared cell (reduced lattice, sorted
   fractional coordinates, species) or centred molecule, plus the matcher settings, in
-  a small binary format. `Index.load` rebuilds the derived data (minima, lattice-vector
+  a small binary format. `Index.load` rebuilds the derived data (lattice-vector
   cache, molecule bounds) from that, which is much faster than preparing again, and
   gives identical answers. Prepared handles can be pickled the same way.
