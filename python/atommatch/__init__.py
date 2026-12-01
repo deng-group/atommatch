@@ -8,13 +8,22 @@ Molecules (:class:`MoleculeMatcher`) may be pymatgen ``Molecule``, ASE ``Atoms``
 
 from __future__ import annotations
 
-from typing import Any, Iterable, List, Optional, Sequence, Tuple
+import os
+from typing import Any, Iterable, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
-from ._core import CoreIndex, CoreMatcher, CoreMolIndex, CoreMolMatcher
+from ._core import (
+    CoreIndex,
+    CoreMatcher,
+    CoreMolIndex,
+    CoreMolMatcher,
+    PreparedMolecule,
+    PreparedStructure,
+    _index_header,
+)
 
-__all__ = ["Matcher", "MoleculeMatcher", "Index", "to_raw", "to_raw_molecule"]
+__all__ = ["Matcher", "MoleculeMatcher", "Index", "PreparedStructure", "PreparedMolecule", "to_raw", "to_raw_molecule"]
 
 Raw = Tuple[np.ndarray, np.ndarray, np.ndarray]
 
@@ -87,6 +96,10 @@ def to_raw_molecule(s: Any) -> Tuple[np.ndarray, np.ndarray]:
     )
 
 
+def _matrix(flat: np.ndarray, n: int, m: int) -> np.ndarray:
+    return np.asarray(flat).reshape(n, m)
+
+
 def _groups_from_labels(items: Sequence[Any], labels: List[int]) -> List[List[Any]]:
     groups: dict = {}
     for s, lab in zip(items, labels):
@@ -127,9 +140,25 @@ class Matcher:
         self.primitive_cell, self.scale, self.symprec = primitive_cell, scale, symprec
         self._core = CoreMatcher(ltol, stol, angle_tol, primitive_cell, scale, symprec)
 
+    def prepare(self, structures: Sequence[Any]) -> List[PreparedStructure]:
+        """Prepare structures once for repeated comparisons.
+
+        Preparation (primitive cell, Niggli reduction, scaling, cached lattice vectors)
+        is most of the cost of a single comparison. The returned handles can be passed
+        anywhere a structure is accepted by this matcher (``fit``, ``get_rms_dist``,
+        ``fit_matrix``, ``group_labels``, ``Index``) and are only valid for matchers with
+        the same ``primitive_cell``, ``scale``, ``symprec`` and ``stol``.
+
+        Examples
+        --------
+        >>> ps = m.prepare(structures)
+        >>> [m.fit(ps[0], p) for p in ps]
+        """
+        return self._core.prepare([self._raw(s) for s in structures])
+
     def fit(self, a: Any, b: Any) -> bool:
         """Return True if ``a`` and ``b`` match within the tolerances (stops at the first match)."""
-        return self._core.fit(to_raw(a), to_raw(b))
+        return self._core.fit(self._raw(a), self._raw(b))
 
     def get_rms_dist(self, a: Any, b: Any) -> Optional[Tuple[float, float]]:
         """Best-match displacements.
@@ -140,7 +169,7 @@ class Matcher:
             ``(rms, max_dist)`` of the lowest-RMS match, in units of (V/N)^(1/3),
             or ``None`` if the structures do not match.
         """
-        return self._core.rms_dist(to_raw(a), to_raw(b), False)
+        return self._core.rms_dist(self._raw(a), self._raw(b), False)
 
     def group_labels(self, structures: Sequence[Any]) -> List[int]:
         """Group structures and return labels.
@@ -153,14 +182,30 @@ class Matcher:
         list of int
             For each input structure, the index of its group's representative.
         """
-        return self._core.group([to_raw(s) for s in structures])
+        return self._core.group([self._raw(s) for s in structures])
 
     def group_structures(self, structures: Sequence[Any]) -> List[List[Any]]:
         """Group like pymatgen's StructureMatcher.group_structures (groups in first-seen order)."""
         return _groups_from_labels(structures, self.group_labels(structures))
 
+    def fit_matrix(self, structures: Sequence[Any], others: Optional[Sequence[Any]] = None) -> np.ndarray:
+        """Boolean matrix ``M[i, j] = fit(structures[i], others[j])``, computed in parallel.
+
+        Each structure is prepared once. With ``others=None`` the structures are
+        compared with each other.
+        """
+        a = [self._raw(s) for s in structures]
+        b = a if others is None else [self._raw(s) for s in others]
+        return _matrix(self._core.fit_matrix(a, b), len(a), len(b))
+
+    def get_rms_matrix(self, structures: Sequence[Any], others: Optional[Sequence[Any]] = None) -> np.ndarray:
+        """Matrix of best-match RMS displacements (units of (V/N)^(1/3)); NaN where no match."""
+        a = [self._raw(s) for s in structures]
+        b = a if others is None else [self._raw(s) for s in others]
+        return _matrix(self._core.rms_matrix(a, b), len(a), len(b))
+
     def _raw(self, s: Any):
-        return to_raw(s)
+        return s if isinstance(s, PreparedStructure) else to_raw(s)
 
 
 class MoleculeMatcher:
@@ -188,9 +233,17 @@ class MoleculeMatcher:
         self.rmsd_tol, self.allow_reflection = rmsd_tol, allow_reflection
         self._core = CoreMolMatcher(rmsd_tol, allow_reflection)
 
+    def prepare(self, molecules: Sequence[Any]) -> List[PreparedMolecule]:
+        """Prepare molecules once (centring, sorting, lower-bound invariants).
+
+        Handles can be passed anywhere a molecule is accepted and do not depend on the
+        tolerances, so any ``MoleculeMatcher`` can use them.
+        """
+        return self._core.prepare([self._raw(s) for s in molecules])
+
     def fit(self, a: Any, b: Any) -> bool:
         """Return True if the RMSD between ``a`` and ``b`` is within ``rmsd_tol``."""
-        return self._core.fit(to_raw_molecule(a), to_raw_molecule(b))
+        return self._core.fit(self._raw(a), self._raw(b))
 
     def get_rmsd(self, a: Any, b: Any) -> Optional[float]:
         """Lowest RMSD in Å found over rotations and atom orderings.
@@ -200,18 +253,30 @@ class MoleculeMatcher:
         float or None
             The RMSD, or ``None`` if the compositions differ.
         """
-        return self._core.rmsd(to_raw_molecule(a), to_raw_molecule(b))
+        return self._core.rmsd(self._raw(a), self._raw(b))
 
     def group_labels(self, molecules: Sequence[Any]) -> List[int]:
         """For each molecule, the index of its group's representative."""
-        return self._core.group([to_raw_molecule(s) for s in molecules])
+        return self._core.group([self._raw(s) for s in molecules])
 
     def group_structures(self, molecules: Sequence[Any]) -> List[List[Any]]:
         """Group matching molecules (groups in first-seen order)."""
         return _groups_from_labels(molecules, self.group_labels(molecules))
 
+    def fit_matrix(self, molecules: Sequence[Any], others: Optional[Sequence[Any]] = None) -> np.ndarray:
+        """Boolean matrix ``M[i, j] = fit(molecules[i], others[j])``, computed in parallel."""
+        a = [self._raw(s) for s in molecules]
+        b = a if others is None else [self._raw(s) for s in others]
+        return _matrix(self._core.fit_matrix(a, b), len(a), len(b))
+
+    def get_rmsd_matrix(self, molecules: Sequence[Any], others: Optional[Sequence[Any]] = None) -> np.ndarray:
+        """Matrix of best RMSDs in Å (NaN where compositions differ), e.g. for clustering."""
+        a = [self._raw(s) for s in molecules]
+        b = a if others is None else [self._raw(s) for s in others]
+        return _matrix(self._core.rmsd_matrix(a, b), len(a), len(b))
+
     def _raw(self, s: Any):
-        return to_raw_molecule(s)
+        return s if isinstance(s, PreparedMolecule) else to_raw_molecule(s)
 
 
 class Index:
@@ -224,6 +289,20 @@ class Index:
         tolerances are used; defaults to ``Matcher()``.
     structures
         Initial structures to add.
+
+    Notes
+    -----
+    Stored structures are kept sorted by a cheap invariant (the shortest lattice
+    vector for crystals, the radius of gyration for molecules), and a query is only
+    compared with stored structures whose invariant could match. Results are the
+    same as comparing with every stored structure.
+
+    Examples
+    --------
+    >>> index = Index(Matcher(), known)
+    >>> index.save("known.amidx")
+    >>> index = Index.load("known.amidx")      # no preparation needed
+    >>> index.query_first(candidates)
     """
 
     def __init__(self, matcher: Optional[Any] = None, structures: Iterable[Any] = ()):
@@ -248,3 +327,42 @@ class Index:
     def query_first(self, structures: Sequence[Any]) -> List[Optional[int]]:
         """For each query structure, lowest matching stored index (None if novel)."""
         return self._core.query_first_many([self.matcher._raw(s) for s in structures])
+
+    def save(self, path: Union[str, os.PathLike]) -> None:
+        """Write the prepared structures and the matcher settings to a file.
+
+        The file stores each prepared cell (or centred molecule), so loading it skips
+        preparation. Indices are kept: stored structure ``i`` is ``i`` after loading.
+        """
+        self._core.save(os.fspath(path))
+
+    @classmethod
+    def load(cls, path: Union[str, os.PathLike], matcher: Optional[Any] = None) -> "Index":
+        """Read an index written by :meth:`save`.
+
+        Parameters
+        ----------
+        path
+            File written by :meth:`save`.
+        matcher
+            Matcher to query with. Default: one with the settings the index was saved
+            with. For crystals it must prepare structures the same way (same
+            ``primitive_cell``, ``scale``, ``symprec`` and ``stol``); ``ltol`` and
+            ``angle_tol`` may differ. Any :class:`MoleculeMatcher` works for molecules.
+
+        Raises
+        ------
+        ValueError
+            If the file is not an atommatch index, was written by an incompatible
+            version, is of the other kind (crystal vs molecule), or ``matcher``
+            prepares structures differently.
+        """
+        path = os.fspath(path)
+        kind, settings = _index_header(path)
+        if matcher is None:
+            matcher = Matcher(**settings) if kind == "crystal" else MoleculeMatcher(**settings)
+        core = CoreMolIndex if isinstance(matcher, MoleculeMatcher) else CoreIndex
+        self = cls.__new__(cls)
+        self.matcher = matcher
+        self._core = core.load(path, matcher._core)
+        return self

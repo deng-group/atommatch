@@ -23,7 +23,7 @@ pub struct Molecule {
     pub species: Vec<i32>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MolParams {
     /// Accept a match when the RMSD (Å) is at most this.
     pub rmsd_tol: f64,
@@ -42,12 +42,25 @@ pub struct PreparedMol {
     pub radii: Vec<f64>,
     /// Singular values (descending) of each species block of `pos`.
     pub sing: Vec<[f64; 3]>,
+    /// Radius of gyration sqrt(mean |r|^2) about the centroid.
+    pub rg: f64,
 }
 
 impl Keyed for PreparedMol {
     fn key(&self) -> &Key {
         &self.key
     }
+    fn coord(&self) -> f64 {
+        self.rg
+    }
+}
+
+/// Neighbour window for grouping and `Index` search: |Rg(A) - Rg(B)| <= RMSD, because
+/// |(|x| - |y|)| <= |x - y| for the centred coordinate vectors (rotations and
+/// permutations keep |y|).
+pub fn mol_window(p: &MolParams) -> crate::batch::Window {
+    let w = p.rmsd_tol * (1.0 + 1e-9) + 1e-12;
+    crate::batch::Window { below: w, above: w }
 }
 
 pub fn prepare_mol(m: &Molecule) -> PreparedMol {
@@ -57,6 +70,12 @@ pub fn prepare_mol(m: &Molecule) -> PreparedMol {
     idx.sort_by_key(|&i| m.species[i]);
     let pos: Vec<Vector3<f64>> = idx.iter().map(|&i| m.pos[i] - c).collect();
     let species: Vec<i32> = idx.iter().map(|&i| m.species[i]).collect();
+    assemble_mol(pos, species)
+}
+
+/// Build a `PreparedMol` from coordinates that are already centred and sorted by species.
+pub fn assemble_mol(pos: Vec<Vector3<f64>>, species: Vec<i32>) -> PreparedMol {
+    let n = pos.len();
     let mut groups = Vec::new();
     let mut s = 0;
     while s < n {
@@ -84,7 +103,8 @@ pub fn prepare_mol(m: &Molecule) -> PreparedMol {
             [ev[0], ev[1], ev[2]]
         })
         .collect();
-    PreparedMol { pos, species, groups, key, radii, sing }
+    let rg = if n > 0 { (pos.iter().map(|p| p.norm_squared()).sum::<f64>() / n as f64).sqrt() } else { 0.0 };
+    PreparedMol { pos, species, groups, key, radii, sing, rg }
 }
 
 /// Lower bound on n * RMSD^2 over all rotations and orderings (max of two exact bounds).
@@ -497,6 +517,29 @@ mod tests {
             let rmsd = match_mol(&pa, &pb, &params(0.1), false).unwrap();
             assert_eq!(fit_mol(&pa, &pb, &params(0.1)), rmsd <= 0.1 + 1e-12, "trial {trial}: rmsd {rmsd}");
         }
+    }
+
+    #[test]
+    fn radius_of_gyration_window_never_rejects_a_match() {
+        use crate::batch::Keyed;
+        let m = ethanol();
+        let mut rng = crate::testutil::Rng(10);
+        let mut matched = 0;
+        for trial in 0..200 {
+            let noise = 0.4 * (trial as f64 / 200.0);
+            let b = Molecule { pos: m.pos.iter().map(|p| p + rng.vec() * (2.0 * noise)).collect(), species: m.species.clone() };
+            let (pa, pb) = (prepare_mol(&m), prepare_mol(&b));
+            let p = params(0.1);
+            let w = mol_window(&p);
+            if let Some(r) = match_mol(&pa, &pb, &p, false) {
+                assert!((pa.coord() - pb.coord()).abs() <= r + 1e-12, "trial {trial}");
+            }
+            if fit_mol(&pa, &pb, &p) {
+                matched += 1;
+                assert!(pb.coord() >= pa.coord() - w.below && pb.coord() <= pa.coord() + w.above);
+            }
+        }
+        assert!(matched >= 20, "only {matched} matches");
     }
 
     #[test]

@@ -1,0 +1,379 @@
+//! Binary (de)serialisation of prepared structures and molecules, and of whole
+//! indexes. Only the prepared cell or coordinates are stored; derived data (groups,
+//! minima, lattice-vector cache, radii, singular values) is rebuilt on load, which is
+//! cheap compared with preparation and keeps the format small and stable.
+//!
+//! All numbers are little-endian. Index file layout:
+//! `MAGIC`, u32 version, u8 kind (0 crystal, 1 molecule), the matcher's options and
+//! tolerances, u64 count, then `count` items.
+
+use crate::matcher::MatchParams;
+use crate::molecule::{assemble_mol, MolParams, PreparedMol};
+use crate::structure::{assemble, PrepOptions, Prepared};
+use nalgebra::{Matrix3, Vector3};
+
+pub const MAGIC: &[u8; 8] = b"ATOMMIDX";
+pub const VERSION: u32 = 1;
+pub const KIND_CRYSTAL: u8 = 0;
+pub const KIND_MOLECULE: u8 = 1;
+
+/// Upper limit on sites per item, to reject corrupt files before allocating.
+const MAX_SITES: usize = 1 << 24;
+
+#[derive(Debug, PartialEq)]
+pub struct FormatError(pub String);
+
+impl std::fmt::Display for FormatError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+fn err<T>(msg: &str) -> Result<T, FormatError> {
+    Err(FormatError(msg.to_string()))
+}
+
+#[derive(Default)]
+pub struct Writer(pub Vec<u8>);
+
+impl Writer {
+    pub fn u8(&mut self, v: u8) {
+        self.0.push(v);
+    }
+    pub fn u32(&mut self, v: u32) {
+        self.0.extend_from_slice(&v.to_le_bytes());
+    }
+    pub fn u64(&mut self, v: u64) {
+        self.0.extend_from_slice(&v.to_le_bytes());
+    }
+    pub fn i32(&mut self, v: i32) {
+        self.0.extend_from_slice(&v.to_le_bytes());
+    }
+    pub fn f64(&mut self, v: f64) {
+        self.0.extend_from_slice(&v.to_le_bytes());
+    }
+}
+
+pub struct Reader<'a> {
+    buf: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(buf: &'a [u8]) -> Self {
+        Self { buf, pos: 0 }
+    }
+    fn take(&mut self, n: usize) -> Result<&'a [u8], FormatError> {
+        if self.buf.len() - self.pos < n {
+            return err("unexpected end of data");
+        }
+        let s = &self.buf[self.pos..self.pos + n];
+        self.pos += n;
+        Ok(s)
+    }
+    pub fn u8(&mut self) -> Result<u8, FormatError> {
+        Ok(self.take(1)?[0])
+    }
+    pub fn u32(&mut self) -> Result<u32, FormatError> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+    pub fn u64(&mut self) -> Result<u64, FormatError> {
+        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+    }
+    pub fn i32(&mut self) -> Result<i32, FormatError> {
+        Ok(i32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+    pub fn f64(&mut self) -> Result<f64, FormatError> {
+        Ok(f64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+    }
+    pub fn finish(&self) -> Result<(), FormatError> {
+        if self.pos != self.buf.len() {
+            return err("trailing data");
+        }
+        Ok(())
+    }
+    fn count(&mut self) -> Result<usize, FormatError> {
+        let n = self.u32()? as usize;
+        if n > MAX_SITES {
+            return err("site count too large");
+        }
+        Ok(n)
+    }
+}
+
+pub fn write_options(w: &mut Writer, o: &PrepOptions) {
+    w.u8(o.primitive as u8);
+    w.u8(o.scale as u8);
+    w.u8(o.symprec.is_some() as u8);
+    w.f64(o.symprec.unwrap_or(0.0));
+    w.f64(o.stol);
+}
+
+pub fn read_options(r: &mut Reader) -> Result<PrepOptions, FormatError> {
+    let primitive = r.u8()? != 0;
+    let scale = r.u8()? != 0;
+    let has = r.u8()? != 0;
+    let symprec = r.f64()?;
+    let stol = r.f64()?;
+    Ok(PrepOptions { primitive, scale, symprec: has.then_some(symprec), stol })
+}
+
+pub fn write_prepared(w: &mut Writer, p: &Prepared) {
+    for v in p.lattice.iter() {
+        w.f64(*v);
+    }
+    w.f64(p.length_scale);
+    w.u32(p.frac.len() as u32);
+    for (f, &z) in p.frac.iter().zip(&p.species) {
+        w.f64(f.x);
+        w.f64(f.y);
+        w.f64(f.z);
+        w.i32(z);
+    }
+}
+
+pub fn read_prepared(r: &mut Reader) -> Result<Prepared, FormatError> {
+    let mut m = [0.0; 9];
+    for v in m.iter_mut() {
+        *v = r.f64()?;
+    }
+    let lattice = Matrix3::from_column_slice(&m);
+    let length_scale = r.f64()?;
+    let n = r.count()?;
+    let mut frac = Vec::with_capacity(n);
+    let mut species = Vec::with_capacity(n);
+    for _ in 0..n {
+        frac.push(Vector3::new(r.f64()?, r.f64()?, r.f64()?));
+        species.push(r.i32()?);
+    }
+    if !species.windows(2).all(|w| w[0] <= w[1]) {
+        return err("sites are not sorted by species");
+    }
+    if !(lattice.determinant().abs() > 0.0) || !lattice.iter().all(|v| v.is_finite()) {
+        return err("invalid lattice");
+    }
+    Ok(assemble(lattice, frac, species, length_scale))
+}
+
+pub fn write_mol(w: &mut Writer, p: &PreparedMol) {
+    w.u32(p.pos.len() as u32);
+    for (x, &z) in p.pos.iter().zip(&p.species) {
+        w.f64(x.x);
+        w.f64(x.y);
+        w.f64(x.z);
+        w.i32(z);
+    }
+}
+
+pub fn read_mol(r: &mut Reader) -> Result<PreparedMol, FormatError> {
+    let n = r.count()?;
+    let mut pos = Vec::with_capacity(n);
+    let mut species = Vec::with_capacity(n);
+    for _ in 0..n {
+        pos.push(Vector3::new(r.f64()?, r.f64()?, r.f64()?));
+        species.push(r.i32()?);
+    }
+    if !species.windows(2).all(|w| w[0] <= w[1]) {
+        return err("atoms are not sorted by species");
+    }
+    // Stored coordinates are already centred and sorted: rebuild without re-centring,
+    // so that the loaded item is bit-identical.
+    Ok(assemble_mol(pos, species))
+}
+
+/// What an index file was saved with: the matcher that built it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Header {
+    Crystal { opt: PrepOptions, params: MatchParams },
+    Molecule { params: MolParams },
+}
+
+pub fn read_header(r: &mut Reader) -> Result<Header, FormatError> {
+    if r.take(8)? != MAGIC {
+        return err("not an atommatch index file");
+    }
+    let v = r.u32()?;
+    if v != VERSION {
+        return Err(FormatError(format!("unsupported index file version {v} (this build reads {VERSION})")));
+    }
+    match r.u8()? {
+        KIND_CRYSTAL => {
+            let opt = read_options(r)?;
+            let (ltol, angle_tol) = (r.f64()?, r.f64()?);
+            Ok(Header::Crystal { opt, params: MatchParams { ltol, stol: opt.stol, angle_tol } })
+        }
+        KIND_MOLECULE => {
+            let rmsd_tol = r.f64()?;
+            let allow_reflection = r.u8()? != 0;
+            Ok(Header::Molecule { params: MolParams { rmsd_tol, allow_reflection } })
+        }
+        _ => err("unknown index kind"),
+    }
+}
+
+pub fn write_crystal_index<T: AsRef<Prepared>>(items: &[T], opt: &PrepOptions, params: &MatchParams) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.0.extend_from_slice(MAGIC);
+    w.u32(VERSION);
+    w.u8(KIND_CRYSTAL);
+    write_options(&mut w, opt);
+    w.f64(params.ltol);
+    w.f64(params.angle_tol);
+    w.u64(items.len() as u64);
+    for p in items {
+        write_prepared(&mut w, p.as_ref());
+    }
+    w.0
+}
+
+pub fn write_mol_index<T: AsRef<PreparedMol>>(items: &[T], params: &MolParams) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.0.extend_from_slice(MAGIC);
+    w.u32(VERSION);
+    w.u8(KIND_MOLECULE);
+    w.f64(params.rmsd_tol);
+    w.u8(params.allow_reflection as u8);
+    w.u64(items.len() as u64);
+    for p in items {
+        write_mol(&mut w, p.as_ref());
+    }
+    w.0
+}
+
+/// Items of an index file, in a single pass after the header.
+pub fn read_items<T>(r: &mut Reader, read: impl Fn(&mut Reader) -> Result<T, FormatError>) -> Result<Vec<T>, FormatError> {
+    let n = r.u64()?;
+    let mut out = Vec::new();
+    for _ in 0..n {
+        out.push(read(r)?);
+    }
+    r.finish()?;
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::matcher::{match_prepared, MatchParams};
+    use crate::molecule::{match_mol, prepare_mol, MolParams, Molecule};
+    use crate::structure::prepare;
+    use crate::testutil::*;
+
+    const OPT: PrepOptions = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3 };
+    const P: MatchParams = MatchParams { ltol: 0.2, stol: 0.3, angle_tol: 5.0 };
+
+    fn roundtrip(p: &Prepared) -> Prepared {
+        let mut w = Writer::default();
+        write_prepared(&mut w, p);
+        let mut r = Reader::new(&w.0);
+        let q = read_prepared(&mut r).unwrap();
+        r.finish().unwrap();
+        q
+    }
+
+    #[test]
+    fn prepared_structure_roundtrip_is_exact() {
+        let mut rng = Rng(41);
+        for k in 0..6 {
+            let x = if k == 0 { rocksalt() } else { random_xtal(&mut rng, 2 + k) };
+            for opt in [OPT, PrepOptions { scale: false, ..OPT }] {
+                let a = prepare(&x, &opt);
+                let b = roundtrip(&a);
+                assert_eq!(a.lattice, b.lattice);
+                assert_eq!(a.frac, b.frac);
+                assert_eq!(a.species, b.species);
+                assert_eq!(a.groups, b.groups);
+                assert_eq!(a.key, b.key);
+                assert_eq!(a.minima, b.minima);
+                assert_eq!(a.points, b.points);
+                assert_eq!(a.length_scale, b.length_scale);
+                let y = prepare(&disguise(&x, &unimodular(k), &mut rng, 0.05), &opt);
+                let (r1, r2) = (match_prepared(&a, &y, &P, false), match_prepared(&b, &y, &P, false));
+                assert_eq!(r1.map(|r| r.rms), r2.map(|r| r.rms));
+            }
+        }
+    }
+
+    #[test]
+    fn molecule_roundtrip_is_exact() {
+        let mut rng = Rng(42);
+        let m = Molecule {
+            pos: (0..12).map(|_| rng.vec() * 4.0).collect(),
+            species: (0..12).map(|i| [6, 1, 8][i % 3]).collect(),
+        };
+        let a = prepare_mol(&m);
+        let mut w = Writer::default();
+        write_mol(&mut w, &a);
+        let b = read_mol(&mut Reader::new(&w.0)).unwrap();
+        assert_eq!(a.pos, b.pos);
+        assert_eq!(a.species, b.species);
+        assert_eq!(a.radii, b.radii);
+        assert_eq!(a.sing, b.sing);
+        assert_eq!(a.rg, b.rg);
+        let p = MolParams { rmsd_tol: 0.1, allow_reflection: false };
+        assert_eq!(match_mol(&a, &a, &p, false), match_mol(&b, &a, &p, false));
+    }
+
+    #[test]
+    fn index_files_roundtrip_and_reject_bad_input() {
+        let items: Vec<Prepared> = vec![prepare(&rocksalt(), &OPT), prepare(&zincblende(), &OPT)];
+        let opt = PrepOptions { symprec: Some(0.01), ..OPT };
+        let params = MatchParams { ltol: 0.25, stol: 0.3, angle_tol: 4.0 };
+        let bytes = write_crystal_index(&items.iter().cloned().map(std::sync::Arc::new).collect::<Vec<_>>(), &opt, &params);
+        let mut r = Reader::new(&bytes);
+        assert_eq!(read_header(&mut r).unwrap(), Header::Crystal { opt, params });
+        let back = read_items(&mut r, read_prepared).unwrap();
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[1].frac, items[1].frac);
+
+        let mols = vec![std::sync::Arc::new(prepare_mol(&Molecule { pos: vec![Vector3::zeros()], species: vec![6] }))];
+        let mp = MolParams { rmsd_tol: 0.2, allow_reflection: true };
+        let mbytes = write_mol_index(&mols, &mp);
+        let mut r = Reader::new(&mbytes);
+        assert_eq!(read_header(&mut r).unwrap(), Header::Molecule { params: mp });
+        assert_eq!(read_items(&mut r, read_mol).unwrap().len(), 1);
+
+        // corrupt inputs
+        assert!(read_header(&mut Reader::new(b"NOTANIDX\x01\0\0\0\0")).is_err());
+        let mut v2 = bytes.clone();
+        v2[8] = 2;
+        assert!(read_header(&mut Reader::new(&v2)).unwrap_err().0.contains("version 2"));
+        let mut kind = bytes.clone();
+        kind[12] = 9;
+        assert!(read_header(&mut Reader::new(&kind)).is_err());
+        let truncated = &bytes[..bytes.len() - 3];
+        let mut r = Reader::new(truncated);
+        read_header(&mut r).unwrap();
+        assert!(read_items(&mut r, read_prepared).is_err());
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        let mut r = Reader::new(&trailing);
+        read_header(&mut r).unwrap();
+        assert_eq!(read_items(&mut r, read_prepared).unwrap_err().0, "trailing data");
+    }
+
+    #[test]
+    fn unsorted_or_degenerate_items_are_rejected() {
+        let mut w = Writer::default();
+        for v in [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0] {
+            w.f64(v);
+        }
+        w.u32(2);
+        for z in [8, 1] {
+            for _ in 0..3 {
+                w.f64(0.0);
+            }
+            w.i32(z);
+        }
+        assert!(read_prepared(&mut Reader::new(&w.0)).unwrap_err().0.contains("sorted"));
+        let mut w = Writer::default();
+        for _ in 0..10 {
+            w.f64(0.0);
+        }
+        w.u32(0);
+        assert!(read_prepared(&mut Reader::new(&w.0)).unwrap_err().0.contains("lattice"));
+        let mut w = Writer::default();
+        w.u32(u32::MAX);
+        assert!(read_mol(&mut Reader::new(&w.0)).is_err());
+    }
+}

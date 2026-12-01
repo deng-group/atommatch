@@ -1,4 +1,5 @@
 pub mod batch;
+pub mod io;
 pub mod lap;
 pub mod matcher;
 pub mod molecule;

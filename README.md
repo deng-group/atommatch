@@ -9,32 +9,40 @@
 
 atommatch tells you whether two structures are the same, for both crystals and molecules.
 
-- **Crystals** count as the same when they differ only by choice of unit cell, supercell, rotation, origin, atom order, or small distortions. It does the same job as pymatgen's `StructureMatcher`, 30–300× faster.
-- **Molecules** count as the same when, after the best rotation, translation and ordering of atoms of each element, their RMSD is within a tolerance. It de-duplicates conformer ensembles 25–700× faster than RDKit, with the same groupings in our tests.
+- **Crystals** count as the same when they differ only by choice of unit cell, supercell, rotation, origin, atom order, or small distortions. It does the same job as pymatgen's `StructureMatcher`, 30–250× faster.
+- **Molecules** count as the same when, after the best rotation, translation and ordering of atoms of each element, their RMSD is within a tolerance. It de-duplicates conformer ensembles 30–700× faster than RDKit, with the same groupings in our tests.
 
-The matching runs in Rust and batch work runs in parallel.
+The matching runs in Rust. Each structure is prepared once (primitive cell, reduced lattice, cached lattice vectors), and batch work runs in parallel on all cores.
 
 Typical uses:
 
 - **De-duplicate** structures from MLIP relaxations, random structure searches, generative models or conformer searches.
 - **Check novelty**: is a new structure already in my database?
 - **Compare** two structures and get the RMS displacement between them.
+- **Compare all pairs** in a set and get an N × N match or distance matrix.
 
-| Task (4 CPU cores) | pymatgen | atommatch | Speedup |
+| Task (i9-13900KF, 32 threads) | pymatgen | atommatch | Speedup |
 | --- | ---: | ---: | ---: |
-| `fit`, spinel conventional cell (56 atoms) | 18.4 ms | 0.29 ms | 63× |
-| `fit`, spinel 2×2×2 supercell (448 atoms) | 762 ms | 2.3 ms | 336× |
-| `fit`, random 24-atom Li₂O | 6.2 ms | 0.11 ms | 54× |
-| group 100 structures | 1.02 s | 3.4 ms | 299× |
+| `fit`, spinel conventional cell (56 atoms) | 6.0 ms | 0.14 ms | 43× |
+| `fit`, spinel 2×2×2 supercell (448 atoms) | 262 ms | 1.0 ms | 255× |
+| `fit`, random 24-atom Li₂O | 1.95 ms | 0.05 ms | 37× |
+| group 100 structures | 0.32 s | 2.3 ms | 139× |
+| all pairs of 60 structures (`fit_matrix`) | 2.36 s | 1.2 ms | 2000× |
 
 On 600 random structure pairs, from exact copies to 0.8 Å noise and unrelated structures, atommatch and pymatgen gave the same verdict on every pair. Where both find a match, the RMS displacements agree to about 10⁻¹⁵. See [benchmarks](https://deng-group.github.io/atommatch/benchmarks/) for the method and more cases.
 
 ## Installation
 
-atommatch is not on PyPI yet. Build it from source with a Rust toolchain ([rustup](https://rustup.rs/)) and Python 3.9 or later:
+atommatch is not on PyPI yet. Installing it builds the Rust extension, so you need a Rust toolchain ([rustup](https://rustup.rs/)) and Python 3.9 or later:
 
 ```bash
-git clone git@github.com:deng-group/atommatch.git
+pip install git+https://github.com/deng-group/atommatch.git
+```
+
+Or from a clone, for development:
+
+```bash
+git clone https://github.com/deng-group/atommatch.git
 cd atommatch
 pip install maturin
 maturin develop --release      # or: maturin build --release, then pip install target/wheels/*.whl
@@ -62,6 +70,8 @@ numbers = [11, 17]                                     # atomic numbers
 m.fit((lattice, frac, numbers), atoms)
 ```
 
+The primitive-cell tolerance `symprec` defaults to half of `stol` in length units, so noisy supercells still reduce; pass `symprec=` to override it.
+
 ### Molecules
 
 ```python
@@ -73,11 +83,30 @@ labels = mm.group_labels(conformers)           # de-duplicate an ensemble
 
 | 300 conformers, 0.25 Å, all atoms | atommatch | RDKit `GetBestRMS` | Speedup |
 | --- | ---: | ---: | ---: |
-| octanol (27 atoms) | 74 ms | 50.8 s | 688× |
-| ibuprofen (33 atoms) | 160 ms | 17.5 s | 110× |
-| cholesterol (74 atoms) | 2.6 s | ~3.7 s *per pair* | — |
+| octanol (27 atoms) | 32 ms | 22.8 s | 715× |
+| ibuprofen (33 atoms) | 70 ms | 7.4 s | 106× |
+| cholesterol (74 atoms) | 1.08 s | ~1.7 s *per pair* | — |
 
 Unlike RDKit, atommatch needs no bonds: any two atoms of the same element may swap. See [Molecules](https://deng-group.github.io/atommatch/molecules/) for what that means and for accuracy tests.
+
+### Many comparisons: prepare once
+
+Most of the cost of a single `fit` is converting and preparing the two structures. Prepare them once and reuse the handles:
+
+```python
+ps = m.prepare(structures)           # list of PreparedStructure; accepted wherever a structure is
+m.fit(ps[0], ps[1])                  # no conversion or reduction left to do
+M = m.fit_matrix(structures)         # N x N booleans, each structure prepared once, pairs in parallel
+R = m.get_rms_matrix(structures)     # N x N RMS distances, NaN where there is no match
+```
+
+| 60 × 60 all pairs | per pair |
+| --- | ---: |
+| `fit` on pymatgen objects in a loop | 31 µs |
+| `fit` on prepared handles in a loop | 1.1 µs |
+| `fit_matrix` | 0.32 µs |
+
+A handle remembers the options it was prepared with; using it with a matcher that has a different `stol`, `symprec`, `primitive_cell` or `scale` raises an error. `MoleculeMatcher` has the same `prepare`, `fit_matrix` and `get_rmsd_matrix`; its `PreparedMolecule` handles do not depend on the tolerance.
 
 ### De-duplicate a list
 
@@ -89,22 +118,31 @@ unique = [structures[i] for i in sorted(set(labels))]
 
 ### Check new structures against a database
 
-An `Index` prepares each stored structure once, so repeated queries are cheap:
+An `Index` prepares each stored structure once, so repeated queries are cheap. It can be saved and loaded in a later session without preparing anything again:
 
 ```python
 index = atommatch.Index(m, known_structures)
 hits = index.query_first(candidates)      # per candidate: lowest matching index, or None
 novel = [c for c, h in zip(candidates, hits) if h is None]
 index.add(novel)
+
+index.save("known.amidx")                 # prepared cells + matcher settings
+index = atommatch.Index.load("known.amidx")
 ```
+
+Prepared handles can also be pickled, for example to send them to worker processes.
 
 Batch work runs on all cores. Set `RAYON_NUM_THREADS` to limit it on shared nodes.
 
 ## How it works
 
-1. **Prepare each structure once.** Reduce it to its primitive cell using pure translations (no space-group search, tolerance tied to `stol` so noisy supercells still reduce), Niggli-reduce the lattice, and scale to the same volume per atom.
-2. **Search lattices.** List the integer combinations of one cell's lattice vectors whose lengths and angles match the other cell within `ltol` and `angle_tol`.
+1. **Prepare each structure once.** Reduce it to its primitive cell using pure translations (no space-group search, tolerance tied to `stol` so noisy supercells still reduce), Niggli-reduce the lattice, scale to the same volume per atom, and cache its short lattice vectors and successive minima.
+2. **Search lattices.** Reject the pair at once if its successive minima cannot agree within `ltol`. Otherwise pick, from the cached vectors, the integer combinations whose lengths and angles match the other cell within `ltol` and `angle_tol`. Lattices that are equivalent under the structure's own point group are searched once (a cubic structure has 48 such lattices).
 3. **Match sites.** For each candidate lattice, anchor on one atom of the rarest element, reject most translations with a cheap distance screen, assign atoms element by element, refine the translation, and accept if every atom lies within `stol`.
+
+For grouping and `Index` queries, structures are bucketed by composition and sorted by a cheap invariant, so only those that could match are compared; the results are unchanged.
+
+Molecules are centred, then compared with exact lower bounds on the RMSD (sorted radii and singular values per element) that reject most non-matching pairs without any search. The rest are aligned from anchor-atom pairs, alternating optimal assignment (Hungarian) and optimal rotation (Kabsch).
 
 Details are in [How it works](https://deng-group.github.io/atommatch/algorithm/).
 
@@ -122,13 +160,29 @@ See [Differences from pymatgen](https://deng-group.github.io/atommatch/pymatgen/
 
 ```bash
 uv venv .venv
-uv pip install --python .venv maturin numpy pytest pymatgen ase zensical "mkdocstrings[python]"
+uv pip install --python .venv maturin numpy pytest pytest-cov pymatgen ase zensical "mkdocstrings[python]"
 .venv/bin/maturin develop --release
 cargo test --release --no-default-features      # Rust unit tests
-cd tests && ../.venv/bin/python -m pytest -q    # Python tests, compared against pymatgen
-.venv/bin/python benchmarks/bench.py            # speed and agreement benchmark
+cd tests && ../.venv/bin/python -m pytest -q    # Python tests, compared against pymatgen and brute force
 .venv/bin/zensical serve                        # documentation at http://localhost:8000
 ```
+
+Benchmarks:
+
+```bash
+.venv/bin/python benchmarks/bench.py            # crystals: speed and agreement with pymatgen
+.venv/bin/python benchmarks/scale.py            # crystals: scaling with structure and batch size
+.venv/bin/python benchmarks/bench_mol.py        # molecules: against RDKit (needs rdkit)
+```
+
+Coverage (about 97% of Rust lines, 100% of the Python wrapper):
+
+```bash
+cargo llvm-cov --release --no-default-features --lib --summary-only
+cd tests && ../.venv/bin/python -m pytest -q --cov=atommatch --cov-report=term-missing
+```
+
+CI runs the Rust and Python tests and a strict docs build on every push.
 
 ## Related
 

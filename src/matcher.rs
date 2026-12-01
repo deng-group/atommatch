@@ -1,10 +1,10 @@
 //! Pairwise matching of two prepared structures.
 
 use crate::lap;
-use crate::structure::Prepared;
+use crate::structure::{Prepared, Symmetry};
 use nalgebra::{Matrix3, Vector3};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MatchParams {
     /// Fractional lattice-length tolerance.
     pub ltol: f64,
@@ -33,6 +33,33 @@ fn angle_deg(u: &Vector3<f64>, v: &Vector3<f64>) -> f64 {
     c.clamp(-1.0, 1.0).acos().to_degrees()
 }
 
+/// Exact necessary condition for a lattice match: the matched B vectors are k independent
+/// vectors no longer than (1 + ltol) * lambda_k(A), so lambda_k(B) <= (1 + ltol) * lambda_k(A).
+/// Also, from Hadamard's inequality V_B <= l1 l2 l3 (B's reduced lengths),
+/// l_k(B) >= V_B / prod_{j != k} l_j(B) >= V_B / prod_{j != k} (1 + ltol) l_j(A).
+#[inline]
+pub fn minima_compatible(a: &Prepared, b: &Prepared, p: &MatchParams) -> bool {
+    let f = 1.0 + p.ltol;
+    if !(0..3).all(|k| b.minima[k] <= f * a.minima[k] * (1.0 + 1e-12)) {
+        return false;
+    }
+    let vb = b.lattice.determinant().abs();
+    let pa = a.minima[0] * a.minima[1] * a.minima[2];
+    (0..3).all(|k| b.minima[k] * f * f * pa >= vb * a.minima[k] * (1.0 - 1e-12))
+}
+
+/// Neighbour window for grouping and `Index` search, from `minima_compatible` with k = 1:
+/// ln l1(B) <= ln l1(A) + ln(1 + ltol), and, for equal volumes,
+/// ln l1(B) >= ln l1(A) - 2 ln(1 + ltol) - reach(A). Only valid when structures are scaled
+/// to the same volume per atom (equal keys then mean equal volumes).
+pub fn window(p: &MatchParams, opt: &crate::structure::PrepOptions) -> Option<crate::batch::Window> {
+    if !opt.scale {
+        return None;
+    }
+    let l = (1.0 + p.ltol).ln() + 1e-9;
+    Some(crate::batch::Window { below: l, above: 2.0 * l })
+}
+
 /// Integer supercell matrices M (columns) such that `b.lattice * M` matches `a.lattice`
 /// within the length/angle tolerances and |det M| == 1.
 pub fn candidate_lattices(a: &Prepared, b: &Prepared, p: &MatchParams) -> Vec<Matrix3<i32>> {
@@ -43,29 +70,28 @@ pub fn candidate_lattices(a: &Prepared, b: &Prepared, p: &MatchParams) -> Vec<Ma
         angle_deg(&a.lattice.column(0).into(), &a.lattice.column(1).into()),
     ];
     let lmax = la.iter().cloned().fold(0.0, f64::max) * (1.0 + p.ltol);
-    let recip = match b.lattice.try_inverse() {
-        Some(r) => r,
-        None => return Vec::new(),
+    // B's lattice vectors up to lmax: from the per-structure cache when it reaches far
+    // enough, otherwise enumerated now.
+    let enumerated;
+    let points: &[([i8; 3], f64)] = if lmax <= b.points_radius {
+        let end = b.points.partition_point(|q| q.1 <= lmax);
+        &b.points[..end]
+    } else {
+        enumerated = match crate::structure::lattice_points(&b.lattice, lmax) {
+            Some(v) => v,
+            None => return Vec::new(),
+        };
+        &enumerated
     };
-    let range: Vec<i32> = (0..3).map(|i| (lmax * recip.row(i).norm()).floor() as i32 + 1).collect();
 
     // (integer coeffs, vector, length) per target length
     let mut cands: [Vec<(Vector3<i32>, Vector3<f64>, f64)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
-    for i in -range[0]..=range[0] {
-        for j in -range[1]..=range[1] {
-            for k in -range[2]..=range[2] {
-                if i == 0 && j == 0 && k == 0 {
-                    continue;
-                }
-                let n = Vector3::new(i, j, k);
-                let v = b.lattice * n.map(|e| e as f64);
-                let l = v.norm();
-                for d in 0..3 {
-                    if l >= la[d] * (1.0 - p.ltol) && l <= la[d] * (1.0 + p.ltol) {
-                        cands[d].push((n, v, l));
-                    }
-                }
-            }
+    for d in 0..3 {
+        let (lo, hi) = (la[d] * (1.0 - p.ltol), la[d] * (1.0 + p.ltol));
+        let start = points.partition_point(|q| q.1 < lo);
+        for &(n, l) in points[start..].iter().take_while(|q| q.1 <= hi) {
+            let n = Vector3::new(n[0] as i32, n[1] as i32, n[2] as i32);
+            cands[d].push((n, b.lattice * n.map(|e| e as f64), l));
         }
     }
     // Angle within tolerance <=> cosine within [cos(hi), cos(lo)] (no acos in the loop).
@@ -100,6 +126,80 @@ pub fn candidate_lattices(a: &Prepared, b: &Prepared, p: &MatchParams) -> Vec<Ma
     out
 }
 
+/// Tolerances for "exact" symmetry: lattice lengths (relative), angles (degrees) and
+/// positions (in units of (V/N)^(1/3)). Tight, so that skipping symmetry-equivalent
+/// lattices changes results only for structures that are symmetric to about 1e-4.
+const SYM_LTOL: f64 = 1e-5;
+const SYM_ANGLE: f64 = 1e-3;
+const SYM_POS: f64 = 1e-4;
+
+/// Point group of `a` as integer matrices S in its prepared basis: `a.lattice * S` is a
+/// rotation of `a.lattice`, and x -> S x + t maps the sites onto themselves (same species)
+/// for some t. Computed once per structure, on first use.
+pub fn symmetry(a: &Prepared) -> &Symmetry {
+    a.symmetry.get_or_init(|| find_symmetry(a))
+}
+
+fn find_symmetry(a: &Prepared) -> Symmetry {
+    let p = MatchParams { ltol: SYM_LTOL, stol: 0.0, angle_tol: SYM_ANGLE };
+    let ops = candidate_lattices(a, a, &p);
+    let Some((as_, ae)) = a.anchor() else {
+        return Symmetry { ops, anchor_orbit: Vec::new() };
+    };
+    let tol = SYM_POS * a.length_scale;
+    let tol2 = tol * tol;
+    let g = a.lattice.transpose() * a.lattice;
+    let dist2 = |d: Vector3<f64>| -> f64 {
+        let d = d.map(|e| e - e.round());
+        (d.transpose() * g * d)[0]
+    };
+    let mut out = Vec::new();
+    let mut orbit = Vec::new();
+    for s in ops {
+        let sf = s.map(|e| e as f64);
+        let image: Vec<Vector3<f64>> = a.frac.iter().map(|f| sf * f).collect();
+        // Translations taking the anchor's image to each atom of the anchor species.
+        let hits: Vec<usize> = (as_..ae)
+            .filter(|&j| {
+                let t = a.frac[j] - image[as_];
+                a.groups.iter().all(|&(_, gs, ge)| {
+                    (gs..ge).all(|i| (gs..ge).any(|k| dist2(image[i] + t - a.frac[k]) <= tol2))
+                })
+            })
+            .collect();
+        if !hits.is_empty() {
+            out.push(s);
+            orbit.extend(hits);
+        }
+    }
+    orbit.sort_unstable();
+    orbit.dedup();
+    Symmetry { ops: out, anchor_orbit: orbit }
+}
+
+/// Keep one candidate lattice per orbit of `a`'s point group. Lattice M*S with anchor x_0
+/// is the same comparison as lattice M with anchor S x_0 + t, so trying every image of
+/// the anchor on M covers M*S exactly. Returns the kept lattices and the anchors to try
+/// (`None`: the default anchor only).
+fn distinct_lattices(lattices: Vec<Matrix3<i32>>, a: &Prepared) -> (Vec<Matrix3<i32>>, Option<&[usize]>) {
+    let sym = symmetry(a);
+    if sym.ops.len() <= 1 || lattices.len() <= 1 {
+        return (lattices, None);
+    }
+    let mut seen: std::collections::HashSet<Matrix3<i32>> = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for m in lattices {
+        if seen.contains(&m) {
+            continue;
+        }
+        for s in &sym.ops {
+            seen.insert(m * s);
+        }
+        out.push(m);
+    }
+    (out, Some(&sym.anchor_orbit))
+}
+
 /// Minimum-image squared distance of fractional displacement `df` under basis `u`.
 /// Starts from rounding and only scans neighbour images when the rounded image is
 /// further than `screen2` (where exactness matters for the accept/reject decision).
@@ -131,7 +231,7 @@ fn min_image(df: &Vector3<f64>, u: &Matrix3<f64>, screen2: f64, exact: bool) -> 
 
 struct Frame<'a> {
     a: &'a Prepared,
-    bf: Vec<Vector3<f64>>,
+    bf: &'a [Vector3<f64>],
     u: Matrix3<f64>,
     tol2: f64,
     screen2: f64,
@@ -139,18 +239,33 @@ struct Frame<'a> {
     exact: bool,
 }
 
+/// Buffers reused across all lattices and translations of one comparison, so the hot
+/// loop does not allocate.
+#[derive(Default)]
+struct Scratch {
+    cost: Vec<f64>,
+    col_ok: Vec<bool>,
+    asg: Vec<usize>,
+    seen: Vec<bool>,
+    perm: Vec<usize>,
+    disp: Vec<Vector3<f64>>,
+    bf: Vec<Vector3<f64>>,
+}
+
 impl Frame<'_> {
-    /// Assign B sites to A sites under translation `t` (added to B coords).
-    /// Returns per-A-site the index of the B site, or None if infeasible within `screen2`.
-    fn assign(&self, t: &Vector3<f64>, order: &[usize], cost: &mut Vec<f64>) -> Option<Vec<usize>> {
+    /// Assign B sites to A sites under translation `t` (added to B coords) into `sc.perm`
+    /// (per A site, the index of its B site). Returns false if infeasible within `screen2`.
+    fn assign(&self, t: &Vector3<f64>, order: &[usize], sc: &mut Scratch) -> bool {
         let n = self.a.frac.len();
-        let mut perm = vec![0usize; n];
+        sc.perm.clear();
+        sc.perm.resize(n, 0);
         for &g in order {
             let (_, s, e) = self.a.groups[g];
             let m = e - s;
-            cost.clear();
-            cost.resize(m * m, 0.0);
-            let mut col_ok = vec![false; m];
+            sc.cost.clear();
+            sc.cost.resize(m * m, 0.0);
+            sc.col_ok.clear();
+            sc.col_ok.resize(m, false);
             for i in 0..m {
                 let fa = self.a.frac[s + i];
                 let mut row_ok = false;
@@ -159,47 +274,50 @@ impl Frame<'_> {
                     let (d2, _) = min_image(&df, &self.u, self.screen2, self.exact);
                     let ok = d2 <= self.screen2;
                     row_ok |= ok;
-                    col_ok[j] |= ok;
-                    cost[i * m + j] = if ok { d2 } else { 1e6 + d2 };
+                    sc.col_ok[j] |= ok;
+                    sc.cost[i * m + j] = if ok { d2 } else { 1e6 + d2 };
                 }
                 if !row_ok {
-                    return None;
+                    return false;
                 }
             }
-            if col_ok.iter().any(|&c| !c) {
-                return None;
+            if sc.col_ok.iter().any(|&c| !c) {
+                return false;
             }
             // If every row's minimum is in a distinct column, that is the optimal assignment.
-            let mut asg: Vec<usize> = (0..m)
-                .map(|i| {
-                    let row = &cost[i * m..(i + 1) * m];
-                    (0..m).min_by(|&x, &y| row[x].total_cmp(&row[y])).unwrap()
-                })
-                .collect();
-            let mut seen = vec![false; m];
-            if !asg.iter().all(|&c| !std::mem::replace(&mut seen[c], true)) {
-                asg = lap::solve(cost, m);
+            sc.asg.clear();
+            for i in 0..m {
+                let row = &sc.cost[i * m..(i + 1) * m];
+                sc.asg.push((0..m).min_by(|&x, &y| row[x].total_cmp(&row[y])).unwrap());
+            }
+            sc.seen.clear();
+            sc.seen.resize(m, false);
+            let seen = &mut sc.seen;
+            if !sc.asg.iter().all(|&c| !std::mem::replace(&mut seen[c], true)) {
+                sc.asg = lap::solve(&sc.cost, m);
             }
             for i in 0..m {
-                if cost[i * m + asg[i]] > self.screen2 {
-                    return None;
+                if sc.cost[i * m + sc.asg[i]] > self.screen2 {
+                    return false;
                 }
-                perm[s + i] = s + asg[i];
+                sc.perm[s + i] = s + sc.asg[i];
             }
         }
-        Some(perm)
+        true
     }
 
-    /// Given an assignment, refine the translation to the mean displacement and score.
-    fn score(&self, t: &Vector3<f64>, perm: &[usize]) -> (Vector3<f64>, f64, f64) {
-        let n = perm.len();
-        let disp: Vec<Vector3<f64>> = (0..n)
-            .map(|i| min_image(&(self.bf[perm[i]] + t - self.a.frac[i]), &self.u, self.screen2, self.exact).1)
-            .collect();
-        let mean = disp.iter().fold(Vector3::zeros(), |acc, d| acc + d) / n as f64;
+    /// Given the assignment in `sc.perm`, refine the translation to the mean displacement
+    /// and score.
+    fn score(&self, t: &Vector3<f64>, sc: &mut Scratch) -> (Vector3<f64>, f64, f64) {
+        let n = sc.perm.len();
+        sc.disp.clear();
+        for i in 0..n {
+            sc.disp.push(min_image(&(self.bf[sc.perm[i]] + t - self.a.frac[i]), &self.u, self.screen2, self.exact).1);
+        }
+        let mean = sc.disp.iter().fold(Vector3::zeros(), |acc, d| acc + d) / n as f64;
         let mut sum2 = 0.0;
         let mut max2: f64 = 0.0;
-        for d in &disp {
+        for d in &sc.disp {
             let d2 = (self.u * (d - mean)).norm_squared();
             sum2 += d2;
             max2 = max2.max(d2);
@@ -211,13 +329,18 @@ impl Frame<'_> {
 /// Match `b` onto `a`. With `early_exit`, returns the first match found;
 /// otherwise the match with the smallest RMS displacement.
 pub fn match_prepared(a: &Prepared, b: &Prepared, p: &MatchParams, early_exit: bool) -> Option<MatchResult> {
-    if a.key != b.key {
+    if a.key != b.key || !minima_compatible(a, b, p) {
         return None;
     }
     let n = a.frac.len();
     if n == 0 {
         return Some(MatchResult { rms: 0.0, max_dist: 0.0 });
     }
+    let lattices = candidate_lattices(a, b, p);
+    if lattices.is_empty() {
+        return None;
+    }
+    let (lattices, orbit) = distinct_lattices(lattices, a);
     let ls = 0.5 * (a.length_scale + b.length_scale);
     let tol = p.stol * ls;
     let tol2 = tol * tol;
@@ -229,10 +352,12 @@ pub fn match_prepared(a: &Prepared, b: &Prepared, p: &MatchParams, early_exit: b
     let mut order: Vec<usize> = (0..a.groups.len()).collect();
     order.sort_by_key(|&g| a.groups[g].2 - a.groups[g].1);
     let (_, as_, ae) = a.groups[anchor_g];
+    let default_anchor = [as_];
+    let anchors: &[usize] = orbit.unwrap_or(&default_anchor);
 
     let mut best: Option<MatchResult> = None;
-    let mut cost = Vec::new();
-    for m in candidate_lattices(a, b, p) {
+    let mut sc = Scratch::default();
+    for m in lattices {
         let mf = m.map(|e| e as f64);
         let minv = match mf.try_inverse() {
             Some(x) => x,
@@ -253,26 +378,20 @@ pub fn match_prepared(a: &Prepared, b: &Prepared, p: &MatchParams, early_exit: b
             }
             None => false,
         };
-        let frame = Frame {
-            a,
-            bf: b.frac.iter().map(|f| minv * f).collect(),
-            u,
-            tol2,
-            screen2,
-            exact,
-        };
-        let fa0 = a.frac[as_];
-        for j in as_..ae {
-            let t0 = fa0 - frame.bf[j];
-            let perm = match frame.assign(&t0, &order, &mut cost) {
-                Some(p) => p,
-                None => continue,
-            };
-            let (t1, mut rms, mut maxd) = frame.score(&t0, &perm);
+        let mut bf = std::mem::take(&mut sc.bf);
+        bf.clear();
+        bf.extend(b.frac.iter().map(|f| minv * f));
+        let frame = Frame { a, bf: &bf, u, tol2, screen2, exact };
+        for (&k, j) in anchors.iter().flat_map(|k| std::iter::repeat(k).zip(as_..ae)) {
+            let t0 = a.frac[k] - frame.bf[j];
+            if !frame.assign(&t0, &order, &mut sc) {
+                continue;
+            }
+            let (t1, mut rms, mut maxd) = frame.score(&t0, &mut sc);
             if maxd * maxd > frame.tol2 {
                 // One re-assignment pass at the refined translation.
-                if let Some(perm2) = frame.assign(&t1, &order, &mut cost) {
-                    let (_, r2, m2) = frame.score(&t1, &perm2);
+                if frame.assign(&t1, &order, &mut sc) {
+                    let (_, r2, m2) = frame.score(&t1, &mut sc);
                     rms = r2;
                     maxd = m2;
                 }
@@ -287,6 +406,7 @@ pub fn match_prepared(a: &Prepared, b: &Prepared, p: &MatchParams, early_exit: b
                 }
             }
         }
+        sc.bf = bf;
     }
     best
 }
@@ -302,6 +422,87 @@ mod tests {
 
     fn single_atom(rows: [[f64; 3]; 3]) -> Prepared {
         prepare(&Xtal::from_rows(rows, vec![[0.0; 3]], vec![1]), &PrepOptions { primitive: false, ..OPT })
+    }
+
+    /// Same structure, but with symmetry pruning disabled (identity only).
+    fn without_symmetry(x: &Prepared) -> Prepared {
+        let y = prepare(&Xtal { lattice: x.lattice, frac: x.frac.clone(), species: x.species.clone() },
+                        &PrepOptions { primitive: false, ..OPT });
+        let anchor = y.anchor().unwrap().0;
+        y.symmetry.set(Symmetry { ops: vec![Matrix3::identity()], anchor_orbit: vec![anchor] }).unwrap();
+        y
+    }
+
+    #[test]
+    fn point_group_orders() {
+        let rs = symmetry(&prepare(&rocksalt(), &OPT)).clone();
+        assert_eq!((rs.ops.len(), rs.anchor_orbit.len()), (48, 1));
+        assert_eq!(symmetry(&prepare(&zincblende(), &OPT)).ops.len(), 24);
+        // spinel: the rarest species has 2 sites in the primitive cell, related by symmetry
+        let sp = symmetry(&prepare(&spinel(), &OPT)).clone();
+        assert_eq!((sp.ops.len(), sp.anchor_orbit.len()), (48, 2));
+        let mut rng = Rng(31);
+        for _ in 0..5 {
+            let s = symmetry(&prepare(&random_xtal(&mut rng, 6), &OPT)).ops.clone();
+            assert!(s.contains(&Matrix3::identity()));
+            assert!(s.len() <= 2, "random structure has at most inversion, got {}", s.len());
+        }
+    }
+
+    #[test]
+    fn point_group_preserves_metric_and_is_closed() {
+        for x in [rocksalt(), zincblende()] {
+            let a = prepare(&x, &OPT);
+            let sym = &symmetry(&a).ops;
+            let g = a.lattice.transpose() * a.lattice;
+            for s in sym {
+                let sf = s.map(|e| e as f64);
+                assert!((sf.transpose() * g * sf - g).norm() < 1e-9);
+                for t in sym {
+                    assert!(sym.contains(&(s * t)), "not closed under composition");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn noisy_copy_has_no_exact_symmetry() {
+        let mut rng = Rng(32);
+        let a = prepare(&disguise(&rocksalt(), &unimodular(1), &mut rng, 0.05), &OPT);
+        assert_eq!(symmetry(&a).ops.len(), 1);
+    }
+
+    #[test]
+    fn symmetry_pruning_keeps_results() {
+        // Symmetric reference structures against noisy copies, polymorphs and unrelated
+        // cells: the pruned search gives the same verdicts and RMS as the full one.
+        let mut rng = Rng(33);
+        let refs = [rocksalt(), zincblende(), spinel()];
+        let mut checked = 0;
+        for (i, x) in refs.iter().enumerate() {
+            let a = prepare(x, &OPT);
+            assert!(symmetry(&a).ops.len() > 1);
+            let a0 = without_symmetry(&a);
+            let mut others = vec![prepare(&refs[(i + 1) % 3], &OPT)];
+            for k in 0..6 {
+                let noise = [0.0, 0.05, 0.15, 0.3, 0.5, 0.8][k];
+                others.push(prepare(&disguise(x, &unimodular(k), &mut rng, noise), &OPT));
+            }
+            for b in &others {
+                for early in [true, false] {
+                    let r = match_prepared(&a, b, &P, early);
+                    let r0 = match_prepared(&a0, b, &P, early);
+                    assert_eq!(r.is_some(), r0.is_some());
+                    if let (Some(r), Some(r0)) = (r, r0) {
+                        if !early {
+                            assert!((r.rms - r0.rms).abs() < 1e-9, "{} vs {}", r.rms, r0.rms);
+                        }
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 42);
     }
 
     #[test]
@@ -449,5 +650,85 @@ mod tests {
         let e = Xtal::from_rows([[3.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 3.0]], vec![], vec![]);
         let p = prepare(&e, &OPT);
         assert_eq!(match_prepared(&p, &p, &P, true), Some(MatchResult { rms: 0.0, max_dist: 0.0 }));
+    }
+
+    #[test]
+    fn cached_lattice_points_give_the_same_candidates() {
+        let mut rng = Rng(31);
+        for n in [2, 4, 6] {
+            let x = random_xtal(&mut rng, n);
+            let a = prepare(&x, &OPT);
+            let b = prepare(&disguise(&x, &unimodular(n), &mut rng, 0.02), &OPT);
+            let mut uncached = b.clone();
+            uncached.points.clear();
+            uncached.points_radius = 0.0; // forces enumeration
+            let (mut c1, mut c2) = (candidate_lattices(&a, &b, &P), candidate_lattices(&a, &uncached, &P));
+            let key = |m: &Matrix3<i32>| m.iter().copied().collect::<Vec<i32>>();
+            c1.sort_by_key(key);
+            c2.sort_by_key(key);
+            assert_eq!(c1, c2, "n={n}");
+            assert!(!c1.is_empty());
+        }
+    }
+
+    #[test]
+    fn cached_points_are_sorted_and_within_radius() {
+        let b = prepare(&rocksalt(), &OPT);
+        assert!(!b.points.is_empty() && b.points_radius > 0.0);
+        assert!(b.points.windows(2).all(|w| w[0].1 <= w[1].1));
+        assert!(b.points.iter().all(|q| q.1 <= b.points_radius + 1e-12));
+        assert!(b.minima.windows(2).all(|w| w[0] <= w[1]));
+    }
+
+    #[test]
+    fn lattice_bounds_and_window_hold_under_large_strain() {
+        // strains up to +-25 % per component, ltol 0.3: both sides of the minima condition
+        // and the neighbour window must hold whenever a candidate lattice exists
+        use crate::batch::Keyed;
+        let p = MatchParams { ltol: 0.3, stol: 0.3, angle_tol: 10.0 };
+        let w = window(&p, &OPT).unwrap();
+        let mut rng = Rng(34);
+        let mut with_candidates = 0;
+        for trial in 0..400 {
+            let x = random_xtal(&mut rng, 1 + trial % 3);
+            let mut y = disguise(&x, &unimodular(trial), &mut rng, 0.0);
+            let strain = Matrix3::identity() + Matrix3::from_fn(|_, _| 0.5 * (rng.f() - 0.5));
+            y.lattice = strain * y.lattice;
+            let (a, b) = (prepare(&x, &OPT), prepare(&y, &OPT));
+            for (r, q) in [(&a, &b), (&b, &a)] {
+                if !candidate_lattices(r, q, &p).is_empty() {
+                    with_candidates += 1;
+                    assert!(minima_compatible(r, q, &p), "trial {trial}");
+                    let (cq, cr) = (q.coord(), r.coord());
+                    assert!(cr >= cq - w.below && cr <= cq + w.above + r.reach(), "trial {trial}");
+                }
+            }
+        }
+        assert!(with_candidates >= 50, "only {with_candidates} pairs exercised the bounds");
+    }
+
+    #[test]
+    fn no_window_without_scaling() {
+        assert!(window(&P, &PrepOptions { scale: false, ..OPT }).is_none());
+    }
+
+    #[test]
+    fn minima_prefilter_never_rejects_a_real_match() {
+        // whenever a candidate lattice exists, the successive-minima condition must hold
+        // (pairs are random structures and their 0-10 % strained copies, so many have candidates)
+        let mut rng = Rng(32);
+        let mut with_candidates = 0;
+        for trial in 0..200 {
+            let x = random_xtal(&mut rng, 1 + trial % 4);
+            let mut y = disguise(&x, &unimodular(trial), &mut rng, 0.0);
+            let strain = Matrix3::identity() + Matrix3::from_fn(|_, _| 0.2 * (rng.f() - 0.5)) * (trial as f64 / 200.0);
+            y.lattice = strain * y.lattice;
+            let (a, b) = (prepare(&x, &OPT), prepare(&y, &OPT));
+            if !candidate_lattices(&a, &b, &P).is_empty() {
+                with_candidates += 1;
+                assert!(minima_compatible(&a, &b, &P), "trial {trial}");
+            }
+        }
+        assert!(with_candidates >= 10, "only {with_candidates} pairs exercised the condition");
     }
 }

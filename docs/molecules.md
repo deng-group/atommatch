@@ -13,6 +13,7 @@ mm = atommatch.MoleculeMatcher(rmsd_tol=0.1)       # Å
 mm.fit(molecule("CH3CH2OH"), molecule("CH3OCH3"))   # False: isomers
 mm.get_rmsd(a, b)                                    # lowest RMSD found, in Å
 labels = mm.group_labels(conformers)                 # de-duplicate an ensemble
+R = mm.get_rmsd_matrix(conformers)                   # N x N RMSDs, e.g. for clustering
 ```
 
 Inputs can be ASE `Atoms` (any cell is ignored), pymatgen `Molecule`, or a
@@ -75,17 +76,17 @@ pairs it can report a value above the true minimum.
 
 ## Performance
 
-Measured with `benchmarks/bench_mol.py` on 4 CPU cores. Conformers are RDKit
+Measured with `benchmarks/bench_mol.py` on an Intel i9-13900KF (32 threads). Conformers are RDKit
 ETKDG + MMFF. RDKit grouping uses the same greedy rule with `GetBestRMS`.
 
 **De-duplicating 300 conformers at 0.25 Å (all atoms, including H):**
 
 | Molecule | Atoms | atommatch | RDKit | Speedup | Unique (both) | Same groups |
 |---|---:|---:|---:|---:|---:|---|
-| caffeine | 24 | 5.8 ms | 0.14 s | 25× | 1 | yes |
-| octanol | 27 | 74 ms | 50.8 s | 688× | 231 | yes |
-| ibuprofen | 33 | 160 ms | 17.5 s | 110× | 36 | yes |
-| cholesterol | 74 | 2.6 s | not run (3.7 s per pair) | — | 300 | — |
+| caffeine | 24 | 2.4 ms | 69 ms | 28× | 1 | yes |
+| octanol | 27 | 32 ms | 22.8 s | 715× | 231 | yes |
+| ibuprofen | 33 | 70 ms | 7.4 s | 106× | 36 | yes |
+| cholesterol | 74 | 1.08 s | not run (1.7 s per pair) | — | 300 | — |
 
 RDKit enumerates bond-graph symmetries, and cholesterol has more than 100 000
 of them, so a single `GetBestRMS` call takes seconds.
@@ -94,11 +95,11 @@ of them, so a single `GetBestRMS` call takes seconds.
 
 | Molecule | Atoms | atommatch | pymatgen Hungarian | RDKit GetBestRMS |
 |---|---:|---:|---:|---:|
-| ethanol | 9 | 0.05 ms | 1.6 ms | 0.15 ms |
-| caffeine | 24 | 0.13 ms | 1.8 ms | 0.46 ms |
-| octanol | 27 | 0.57 ms | 2.0 ms | 1.5 ms |
-| ibuprofen | 33 | 12 ms | 2.1 ms | 3.8 ms |
-| cholesterol | 74 | 56 ms | 3.8 ms | 3700 ms |
+| ethanol | 9 | 0.09 ms | 3.5 ms | 0.25 ms |
+| caffeine | 24 | 0.06 ms | 0.63 ms | 0.21 ms |
+| octanol | 27 | 0.30 ms | 0.65 ms | 0.71 ms |
+| ibuprofen | 33 | 6.3 ms | 0.74 ms | 1.7 ms |
+| cholesterol | 74 | 29 ms | 1.4 ms | 1690 ms |
 
 pymatgen's `HungarianOrderMatcher` is faster on large molecules but returns
 higher RMSDs (e.g. 1.88 vs 1.42 Å for cholesterol), because it aligns principal

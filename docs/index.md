@@ -4,9 +4,9 @@
 
 atommatch decides whether two structures are the same. For crystals, "the same"
 means up to lattice choice, rotation, translation, site ordering, supercell and
-small distortions, like pymatgen's `StructureMatcher`, at **30–300×** its speed.
+small distortions, like pymatgen's `StructureMatcher`, at **30–250×** its speed.
 For molecules, it means up to rotation, translation and atom ordering within a
-given RMSD, and it de-duplicates conformer ensembles **25–700×** faster than RDKit.
+given RMSD, and it de-duplicates conformer ensembles **30–700×** faster than RDKit.
 
 ```python
 import atommatch

@@ -52,6 +52,31 @@ m.get_rms_dist(a, b)   # (rms, max_dist) of the best match, or None
 
 Distances are in units of the mean atomic spacing `(V/N)^(1/3)`, like pymatgen.
 
+## Comparing many pairs: prepare once
+
+Preparing a structure (primitive cell, Niggli reduction, scaling, cached lattice
+vectors) is most of the cost of a single `fit`. Reading a pymatgen object costs even
+more. When the same structures take part in many comparisons, prepare them once:
+
+```python
+ps = m.prepare(structures)          # list of PreparedStructure handles
+m.fit(ps[0], ps[1])                 # handles work wherever a structure is accepted
+M = m.fit_matrix(structures)        # all pairs, boolean N x N, in parallel
+R = m.get_rms_matrix(a_list, b_list)  # rms of each match, NaN where no match
+```
+
+| 60 × 60 all-pairs, 12-atom structures | per pair |
+|---|---:|
+| `fit()` in a Python loop on pymatgen objects | 31 µs |
+| `fit()` in a Python loop on prepared handles | 1.1 µs |
+| `fit_matrix()` (prepares each structure once, parallel) | 0.32 µs |
+
+A handle is tied to the preparation options `primitive_cell`, `scale`, `symprec`
+and `stol`. Using it with a matcher that differs in any of them raises `ValueError`.
+`ltol` and `angle_tol` may differ. For molecules, `MoleculeMatcher.prepare`,
+`fit_matrix` and `get_rmsd_matrix` work the same way, and molecule handles work
+with any tolerance.
+
 ## De-duplicating a list
 
 ```python
@@ -82,6 +107,26 @@ Typical novelty filter for generated or sampled structures:
 hits = idx.query_first(candidates)
 novel = [c for c, h in zip(candidates, hits) if h is None]
 ```
+
+### Saving an index
+
+An index can be written to disk and loaded in a later session without preparing
+the structures again:
+
+```python
+idx.save("known.amidx")
+idx = atommatch.Index.load("known.amidx")             # matcher settings restored
+idx = atommatch.Index.load("known.amidx", Matcher(ltol=0.1))  # or query with another one
+```
+
+The file stores the prepared cells and the matcher's settings. A different crystal
+matcher may be used when loading, as long as it prepares structures the same way
+(same `primitive_cell`, `scale`, `symprec` and `stol`); otherwise `load` raises
+`ValueError`. Stored structure `i` keeps index `i`, so keep your own list of
+structures (or their IDs) in the same order.
+
+Prepared handles (`PreparedStructure`, `PreparedMolecule`) can be pickled, for
+example to send them to worker processes.
 
 ## Threads
 

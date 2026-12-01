@@ -25,7 +25,7 @@ print(f"{'case':<28}{'pymatgen ms':>12}{'atommatch ms':>14}{'speedup':>9}  verdi
 cases = [(n, s, None) for n, s in prototypes().items() if n in ("rocksalt", "spinel", "corundum")]
 cases += [("random Li2O x4 (12 at)", random_structure(rng, n_fu=4), None),
           ("random Li2O x8 (24 at)", random_structure(rng, n_fu=8, min_dist=1.0), None),
-          ("spinel 2x2x2 (112 at)", prototypes()["spinel"], [2, 2, 2])]
+          ("spinel 2x2x2 (448 at)", prototypes()["spinel"], [2, 2, 2])]
 for name, s, sc in cases:
     a = s.copy()
     if sc:

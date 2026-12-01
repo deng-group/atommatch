@@ -29,7 +29,7 @@ impl Xtal {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PrepOptions {
     pub primitive: bool,
     pub scale: bool,
@@ -62,6 +62,60 @@ pub struct Prepared {
     pub key: Vec<(i32, u32)>,
     /// Length scale used for distances: (V / N)^(1/3) of the prepared cell (1.0 if scaled).
     pub length_scale: f64,
+    /// Successive minima of the lattice (lengths of the Niggli-reduced vectors, ascending).
+    pub minima: [f64; 3],
+    /// Lattice vectors (integer coefficients, length) up to `points_radius`, sorted by length.
+    /// Cached so that the lattice search does not re-enumerate them for every pair.
+    pub points: Vec<([i8; 3], f64)>,
+    pub points_radius: f64,
+    /// Point group of the structure, found on first use (see `matcher::symmetry`).
+    pub symmetry: std::sync::OnceLock<Symmetry>,
+}
+
+/// Point-group operations as integer matrices S in the prepared basis (x -> S x + t maps
+/// the structure onto itself), and the images of the matching anchor atom under them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Symmetry {
+    pub ops: Vec<Matrix3<i32>>,
+    /// Sites k with S x_anchor + t = x_k for some operation, ascending (contains the anchor).
+    pub anchor_orbit: Vec<usize>,
+}
+
+impl Prepared {
+    /// First site of the least-populated species: the anchor used for matching.
+    pub fn anchor(&self) -> Option<(usize, usize)> {
+        let g = self.groups.iter().min_by_key(|g| g.2 - g.1)?;
+        Some((g.1, g.2))
+    }
+}
+
+/// Cache radius for lattice vectors, relative to the longest reduced vector.
+const POINTS_RADIUS: f64 = 1.6;
+
+/// Lattice vectors of `lattice` (columns) with length <= `radius`, sorted by length.
+/// Returns None if a coefficient would not fit in i8 (extreme cells; callers enumerate).
+pub fn lattice_points(lattice: &Matrix3<f64>, radius: f64) -> Option<Vec<([i8; 3], f64)>> {
+    let recip = lattice.try_inverse()?;
+    let range: Vec<i32> = (0..3).map(|i| (radius * recip.row(i).norm()).floor() as i32 + 1).collect();
+    if range.iter().any(|&r| r > 127) {
+        return None;
+    }
+    let mut out = Vec::new();
+    for i in -range[0]..=range[0] {
+        for j in -range[1]..=range[1] {
+            for k in -range[2]..=range[2] {
+                if i == 0 && j == 0 && k == 0 {
+                    continue;
+                }
+                let l = (lattice * Vector3::new(i as f64, j as f64, k as f64)).norm();
+                if l <= radius {
+                    out.push(([i as i8, j as i8, k as i8], l));
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.1.total_cmp(&b.1));
+    Some(out)
 }
 
 #[inline]
@@ -149,6 +203,13 @@ pub fn prepare(x: &Xtal, opt: &PrepOptions) -> Prepared {
     idx.sort_by_key(|&i| base.species[i]);
     let frac: Vec<Vector3<f64>> = idx.iter().map(|&i| frac[i]).collect();
     let species: Vec<i32> = idx.iter().map(|&i| base.species[i]).collect();
+    assemble(lattice, frac, species, if opt.scale { 1.0 } else { ls })
+}
+
+/// Build a `Prepared` from a reduced (and possibly scaled) cell whose sites are sorted by
+/// species: species groups, composition key, minima and the lattice-vector cache.
+pub fn assemble(lattice: Matrix3<f64>, frac: Vec<Vector3<f64>>, species: Vec<i32>, length_scale: f64) -> Prepared {
+    debug_assert!(species.windows(2).all(|w| w[0] <= w[1]));
     let mut groups = Vec::new();
     let mut s = 0;
     while s < species.len() {
@@ -160,13 +221,24 @@ pub fn prepare(x: &Xtal, opt: &PrepOptions) -> Prepared {
         s = e;
     }
     let key = groups.iter().map(|&(z, s, e)| (z, (e - s) as u32)).collect();
+    let mut minima = [lattice.column(0).norm(), lattice.column(1).norm(), lattice.column(2).norm()];
+    minima.sort_by(|a, b| a.total_cmp(b));
+    let points_radius = POINTS_RADIUS * minima[2];
+    let (points, points_radius) = match lattice_points(&lattice, points_radius) {
+        Some(p) => (p, points_radius),
+        None => (Vec::new(), 0.0),
+    };
     Prepared {
         lattice,
         frac,
         species,
         groups,
         key,
-        length_scale: if opt.scale { 1.0 } else { ls },
+        length_scale,
+        minima,
+        points,
+        points_radius,
+        symmetry: std::sync::OnceLock::new(),
     }
 }
 

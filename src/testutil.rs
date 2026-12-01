@@ -105,3 +105,29 @@ pub fn unimodular(k: usize) -> Matrix3<f64> {
     assert!((m.determinant().abs() - 1.0).abs() < 1e-12, "fixture matrix {k} is not unimodular");
     m
 }
+
+/// Primitive spinel (Fd-3m, 14 atoms): its rarest species sits on a 2-atom orbit, so
+/// symmetry-equivalent anchors matter.
+pub fn spinel() -> Xtal {
+    let sites: [([f64; 3], i32); 14] = [
+        ([0.5, 0.5, 0.5], 13),
+        ([0.25, 0.25, 0.25], 13),
+        ([0.875, 0.375, 0.875], 12),
+        ([0.875, 0.875, 0.375], 12),
+        ([0.375, 0.875, 0.875], 12),
+        ([0.875, 0.875, 0.875], 12),
+        ([0.737, 0.789, 0.737], 8),
+        ([0.013, 0.013, 0.961], 8),
+        ([0.789, 0.737, 0.737], 8),
+        ([0.013, 0.961, 0.013], 8),
+        ([0.737, 0.737, 0.737], 8),
+        ([0.013, 0.013, 0.013], 8),
+        ([0.737, 0.737, 0.789], 8),
+        ([0.961, 0.013, 0.013], 8),
+    ];
+    Xtal::from_rows(
+        [[-4.04, -4.04, 0.0], [-4.04, 0.0, -4.04], [0.0, -4.04, -4.04]],
+        sites.iter().map(|s| s.0).collect(),
+        sites.iter().map(|s| s.1).collect(),
+    )
+}
