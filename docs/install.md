@@ -6,9 +6,9 @@ pip install atommatch
 
 atommatch is a Rust extension built with [maturin](https://www.maturin.rs/). Each
 platform has one `abi3` wheel, which works on CPython ≥ 3.9. Wheels are published for
-Linux (x86_64 and aarch64, glibc and musl) and Windows (x64). On macOS and other
-platforms, pip builds from the source distribution, which needs a Rust toolchain
-([rustup](https://rustup.rs/)) and takes a few minutes.
+Linux (x86_64 and aarch64, glibc and musl), macOS (Intel and Apple silicon, one
+universal2 wheel) and Windows (x64). On other platforms pip builds from the source
+distribution, which needs a Rust toolchain ([rustup](https://rustup.rs/)).
 
 ## From source
 
