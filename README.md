@@ -1,7 +1,8 @@
-<p align="center"><img src="docs/assets/logo.svg" alt="atommatch logo" width="120"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/deng-group/atommatch/main/docs/assets/logo.svg" alt="atommatch logo" width="120"></p>
 
 # atommatch
 
+[![PyPI](https://img.shields.io/pypi/v/atommatch.svg)](https://pypi.org/project/atommatch/)
 [![CI](https://github.com/deng-group/atommatch/actions/workflows/ci.yml/badge.svg)](https://github.com/deng-group/atommatch/actions/workflows/ci.yml)
 [![docs](https://github.com/deng-group/atommatch/actions/workflows/docs.yml/badge.svg)](https://deng-group.github.io/atommatch/)
 
@@ -34,13 +35,13 @@ On 1,820 test pairs (copies with noise up to 0.8 Å, five other compositions, su
 
 ## Installation
 
-atommatch is not on PyPI yet. Installing it builds the Rust extension, so you need a Rust toolchain ([rustup](https://rustup.rs/)) and Python 3.9 or later:
-
 ```bash
-pip install git+https://github.com/deng-group/atommatch.git
+pip install atommatch
 ```
 
-Or from a clone, for development:
+Prebuilt wheels cover CPython 3.9 or later on Linux (x86_64 and aarch64, glibc and musl), macOS (Intel and Apple silicon) and Windows (x64), so no Rust toolchain is needed. On other platforms pip builds from the source distribution, which needs a Rust toolchain ([rustup](https://rustup.rs/)).
+
+From a clone, for development:
 
 ```bash
 git clone https://github.com/deng-group/atommatch.git
@@ -197,4 +198,4 @@ atommatch would not exist without pymatgen and its `StructureMatcher` by Shyue P
 
 ## License
 
-atommatch is released under the [GNU General Public License v3.0 or later](LICENSE).
+atommatch is released under the [GNU General Public License v3.0 or later](https://github.com/deng-group/atommatch/blob/main/LICENSE).

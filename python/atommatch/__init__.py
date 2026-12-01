@@ -9,6 +9,7 @@ Molecules (:class:`MoleculeMatcher`) may be pymatgen ``Molecule``, ASE ``Atoms``
 from __future__ import annotations
 
 import os
+from importlib.metadata import version as _version
 from typing import Any, Iterable, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
@@ -22,6 +23,8 @@ from ._core import (
     PreparedStructure,
     _index_header,
 )
+
+__version__ = _version("atommatch")
 
 __all__ = ["Matcher", "MoleculeMatcher", "Index", "PreparedStructure", "PreparedMolecule", "to_raw", "to_raw_molecule"]
 

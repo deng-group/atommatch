@@ -1,14 +1,21 @@
 # Installation
 
-atommatch is a Rust extension built with [maturin](https://www.maturin.rs/).
-One `abi3` wheel works on CPython ≥ 3.9.
+```bash
+pip install atommatch
+```
+
+atommatch is a Rust extension built with [maturin](https://www.maturin.rs/). Each
+platform has one `abi3` wheel, which works on CPython ≥ 3.9. Wheels are published for
+Linux (x86_64 and aarch64, glibc and musl), macOS (Intel and Apple silicon) and
+Windows (x64). On other platforms pip builds from the source distribution, which
+needs a Rust toolchain.
 
 ## From source
 
 Requirements: a Rust toolchain ([rustup](https://rustup.rs/)) and Python ≥ 3.9.
 
 ```bash
-git clone <repo> atommatch && cd atommatch
+git clone https://github.com/deng-group/atommatch.git && cd atommatch
 uv venv .venv
 uv pip install --python .venv maturin numpy
 .venv/bin/maturin develop --release        # editable install into .venv
@@ -34,8 +41,8 @@ maturin build --release      # wheel in target/wheels/
 
 ```bash
 uv pip install --python .venv pytest pymatgen ase zensical "mkdocstrings[python]"
-cargo test --release --no-default-features   # Rust unit tests (45)
-cd tests && ../.venv/bin/python -m pytest -q  # Python tests (69; crystals vs pymatgen, molecules vs brute force)
+cargo test --release --no-default-features   # Rust unit tests
+cd tests && ../.venv/bin/python -m pytest -q  # Python tests (crystals vs pymatgen, molecules vs brute force)
 .venv/bin/python benchmarks/bench.py          # speed + agreement benchmark
 .venv/bin/zensical serve                      # this documentation at :8000
 ```
@@ -51,3 +58,13 @@ cd tests && ../.venv/bin/python -m pytest --cov=atommatch              # Python 
 The Rust unit tests cover the core directly (lattice search, minimum image, primitive
 cells, matching, grouping, molecules). The Python tests exercise the bindings and
 compare results with pymatgen and with exhaustive search.
+
+## Releasing
+
+1. Set the same version in `pyproject.toml` and `Cargo.toml`, and add it to `CHANGELOG.md`.
+2. Commit, then tag and push: `git tag v0.1.0 && git push origin v0.1.0`.
+3. The `release` workflow builds the wheels and the sdist, checks that the tag matches
+   the version, and publishes to PyPI through trusted publishing (no token).
+
+Running the `release` workflow by hand (`workflow_dispatch`) builds and smoke-tests
+the wheels without publishing.

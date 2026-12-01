@@ -3,7 +3,7 @@ name = "atommatch"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "Fast crystal structure matching"
+description = "Fast structure matching for crystals and molecules"
 repository = "https://github.com/deng-group/atommatch"
 
 [lib]

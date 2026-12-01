@@ -107,3 +107,10 @@ def test_molecule_handles_work_across_tolerances():
     assert not atommatch.MoleculeMatcher(rmsd_tol=0.1).fit(ps[0], ps[1])
     idx = atommatch.Index(atommatch.MoleculeMatcher(), ps)
     assert idx.query(MOLS[1]) == [1]
+
+
+def test_version_matches_package_metadata():
+    from importlib.metadata import version
+
+    assert atommatch.__version__ == version("atommatch")
+    assert atommatch.__version__.count(".") >= 2

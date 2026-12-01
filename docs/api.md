@@ -1,5 +1,7 @@
 # API reference
 
+`atommatch.__version__` is the installed version, e.g. `"0.1.0"`.
+
 ::: atommatch.Matcher
 
 ::: atommatch.MoleculeMatcher
