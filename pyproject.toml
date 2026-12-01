@@ -7,7 +7,17 @@ name = "atommatch"
 version = "0.1.0"
 description = "Fast crystal structure matching with a Rust core: pairwise fit, de-duplication and database queries."
 readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 authors = [{ name = "Zeyu Deng" }]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Chemistry",
+    "Topic :: Scientific/Engineering :: Physics",
+]
 keywords = ["crystal structure", "structure matching", "deduplication", "ase", "pymatgen", "materials"]
 requires-python = ">=3.9"
 dependencies = ["numpy"]

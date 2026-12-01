@@ -106,3 +106,7 @@ cd tests && ../.venv/bin/python -m pytest -q    # Python tests, compared against
 ## Related
 
 [atombatch](https://github.com/deng-group/atombatch) batches energy and force evaluations from many ASE tasks into shared MLIP calls. Together they cover generating and relaxing many candidate structures, then removing the duplicates.
+
+## License
+
+atommatch is released under the [GNU General Public License v3.0 or later](LICENSE).

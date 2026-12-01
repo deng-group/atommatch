@@ -2,6 +2,9 @@
 name = "atommatch"
 version = "0.1.0"
 edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Fast crystal structure matching"
+repository = "https://github.com/deng-group/atommatch"
 
 [lib]
 name = "_core"
