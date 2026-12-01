@@ -1,0 +1,89 @@
+# User guide
+
+## Input structures
+
+Every function takes any of:
+
+=== "pymatgen"
+    ```python
+    from pymatgen.core import Structure
+    s = Structure.from_file("POSCAR")
+    ```
+=== "ASE"
+    ```python
+    from ase.io import read
+    s = read("POSCAR")
+    ```
+=== "Raw arrays"
+    ```python
+    lattice = [[5.64, 0, 0], [0, 5.64, 0], [0, 0, 5.64]]   # vectors as rows, Å
+    frac = [[0, 0, 0], [0.5, 0.5, 0.5]]
+    numbers = [11, 17]                                     # atomic numbers
+    s = (lattice, frac, numbers)
+    ```
+
+Inputs can be mixed in one call. Disordered (partial-occupancy) structures are rejected.
+
+## Tolerances
+
+```python
+m = xtalmatch.Matcher(ltol=0.2, stol=0.3, angle_tol=5.0,
+                      primitive_cell=True, scale=True, symprec=0.1)
+```
+
+| Parameter | Meaning |
+|---|---|
+| `ltol` | lattice-vector lengths may differ by this fraction |
+| `stol` | every site must lie within `stol × (V/N)^(1/3)` of its partner |
+| `angle_tol` | lattice angles may differ by this many degrees |
+| `primitive_cell` | reduce to the primitive cell first (handles supercells) |
+| `scale` | normalise volume per atom (ignore uniform expansion) |
+| `symprec` | Å tolerance for finding the primitive cell |
+
+Defaults equal pymatgen's `StructureMatcher` defaults. For relaxed-structure
+de-duplication a tighter `stol` (0.1–0.2) is often more appropriate.
+
+## Pairwise comparison
+
+```python
+m.fit(a, b)            # True / False; stops at the first valid match
+m.get_rms_dist(a, b)   # (rms, max_dist) of the best match, or None
+```
+
+Distances are in units of the mean atomic spacing `(V/N)^(1/3)`, like pymatgen.
+
+## De-duplicating a list
+
+```python
+labels = m.group_labels(structs)      # labels[i] = index of i's representative
+groups = m.group_structures(structs)  # list of lists, first-seen order
+unique = [structs[i] for i in sorted(set(labels))]
+```
+
+Structures are bucketed by composition; buckets are processed in parallel and,
+within a bucket, each structure is compared against the existing representatives
+in parallel.
+
+## Querying a database
+
+When the same reference set is queried repeatedly, use an [`Index`](api.md#xtalmatch.Index).
+It prepares each stored structure once.
+
+```python
+idx = xtalmatch.Index(m, known_structures)
+idx.query(s)              # all matching indices
+idx.query_first(batch)    # per query: lowest matching index, or None if novel
+idx.add(more_structures)  # indices continue from len(idx)
+```
+
+Typical novelty filter for generated or sampled structures:
+
+```python
+hits = idx.query_first(candidates)
+novel = [c for c, h in zip(candidates, hits) if h is None]
+```
+
+## Threads
+
+Parallel work uses rayon's global pool, one thread per core by default.
+Set `RAYON_NUM_THREADS` before importing xtalmatch to limit it, e.g. on shared nodes.

@@ -1,0 +1,23 @@
+[package]
+name = "xtalmatch"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+moyo = "0.22.3"
+nalgebra = "0.35"
+rayon = "1.12"
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py39"], optional = true }
+numpy = { version = "0.30", optional = true }
+
+[features]
+default = ["python"]
+python = ["pyo3", "numpy"]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
