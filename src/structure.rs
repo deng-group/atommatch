@@ -68,7 +68,7 @@ pub struct Prepared {
     /// Cached so that the lattice search does not re-enumerate them for every pair.
     pub points: Vec<([i8; 3], f64)>,
     pub points_radius: f64,
-    /// Point group of the structure, found on first use (see `matcher::symmetry`).
+    /// Point group of the structure, found on first use (see `symmetry::symmetry`).
     pub symmetry: std::sync::OnceLock<Symmetry>,
 }
 

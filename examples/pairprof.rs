@@ -2,7 +2,8 @@
 //! for pairs whose names share a prefix (e.g. "same*", "unrel*").
 #[path = "common/io.rs"]
 mod io;
-use _core::matcher::{candidate_lattices, match_prepared, MatchParams};
+use _core::lattice::candidate_lattices;
+use _core::matcher::{match_prepared, MatchParams};
 use _core::structure::{prepare, PrepOptions};
 use std::collections::BTreeMap;
 use std::time::Instant;

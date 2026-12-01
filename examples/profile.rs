@@ -1,6 +1,7 @@
 //! Usage: profile <file>  — file: pairs of structures in a simple text format.
 use std::time::Instant;
-use _core::matcher::{candidate_lattices, match_prepared, MatchParams};
+use _core::lattice::candidate_lattices;
+use _core::matcher::{match_prepared, MatchParams};
 use _core::structure::{prepare, PrepOptions};
 #[path = "common/io.rs"] mod io;
 use io::read;

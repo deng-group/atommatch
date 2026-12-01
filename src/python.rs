@@ -197,7 +197,7 @@ impl CoreMatcher {
     fn group(&self, py: Python<'_>, structs: Vec<XIn>) -> PyResult<Vec<usize>> {
         let preps = self.resolve(py, structs)?;
         let params = self.params;
-        let w = crate::matcher::window(&params, &self.prep);
+        let w = crate::lattice::window(&params, &self.prep);
         Ok(py.detach(|| batch::group(&preps, |r, i| match_prepared(r, i, &params, true).is_some(), w)))
     }
 }
@@ -213,7 +213,7 @@ impl CoreIndex {
     #[new]
     fn new(matcher: Py<CoreMatcher>) -> Self {
         let m = matcher.get();
-        let w = crate::matcher::window(&m.params, &m.prep);
+        let w = crate::lattice::window(&m.params, &m.prep);
         Self { matcher, index: Index::new(w) }
     }
 
