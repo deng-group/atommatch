@@ -5,9 +5,15 @@ build-backend = "maturin"
 [project]
 name = "xtalmatch"
 version = "0.1.0"
-description = "Fast crystal structure matching (Rust core)"
+description = "Fast crystal structure matching with a Rust core: pairwise fit, de-duplication and database queries."
+readme = "README.md"
+authors = [{ name = "Zeyu Deng" }]
+keywords = ["crystal structure", "structure matching", "deduplication", "ase", "pymatgen", "materials"]
 requires-python = ">=3.9"
 dependencies = ["numpy"]
+
+[project.urls]
+Homepage = "https://github.com/deng-group/xtalmatch"
 
 [project.optional-dependencies]
 test = ["pytest", "pymatgen", "ase"]

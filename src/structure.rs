@@ -56,7 +56,8 @@ pub fn wrap(x: f64) -> f64 {
     x - x.floor()
 }
 
-fn primitive_cell(x: &Xtal, symprec: f64) -> Option<Xtal> {
+/// Fallback: primitive cell through a full moyo symmetry search (slow, robust).
+fn primitive_cell_moyo(x: &Xtal, symprec: f64) -> Option<Xtal> {
     let cell = Cell::new(
         Lattice { basis: x.lattice },
         x.frac.clone(),
@@ -98,6 +99,14 @@ fn primitive_cell(x: &Xtal, symprec: f64) -> Option<Xtal> {
     }
     let frac = (0..nprim).map(|k| (acc[k] / cnt[k] as f64).map(wrap)).collect();
     Some(Xtal { lattice, frac, species })
+}
+
+fn primitive_cell(x: &Xtal, symprec: f64) -> Option<Xtal> {
+    match crate::primitive::find(x, symprec) {
+        crate::primitive::Primitive::Reduced(p) => Some(p),
+        crate::primitive::Primitive::AlreadyPrimitive => None,
+        crate::primitive::Primitive::Failed => primitive_cell_moyo(x, symprec),
+    }
 }
 
 pub fn prepare(x: &Xtal, opt: &PrepOptions) -> Prepared {

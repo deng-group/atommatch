@@ -49,7 +49,8 @@ pub fn candidate_lattices(a: &Prepared, b: &Prepared, p: &MatchParams) -> Vec<Ma
     };
     let range: Vec<i32> = (0..3).map(|i| (lmax * recip.row(i).norm()).floor() as i32 + 1).collect();
 
-    let mut cands: [Vec<(Vector3<i32>, Vector3<f64>)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    // (integer coeffs, vector, length) per target length
+    let mut cands: [Vec<(Vector3<i32>, Vector3<f64>, f64)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
     for i in -range[0]..=range[0] {
         for j in -range[1]..=range[1] {
             for k in -range[2]..=range[2] {
@@ -61,33 +62,38 @@ pub fn candidate_lattices(a: &Prepared, b: &Prepared, p: &MatchParams) -> Vec<Ma
                 let l = v.norm();
                 for d in 0..3 {
                     if l >= la[d] * (1.0 - p.ltol) && l <= la[d] * (1.0 + p.ltol) {
-                        cands[d].push((n, v));
+                        cands[d].push((n, v, l));
                     }
                 }
             }
         }
     }
+    // Angle within tolerance <=> cosine within [cos(hi), cos(lo)] (no acos in the loop).
+    let cos_bounds = |ang: f64| -> (f64, f64) {
+        let lo = (ang - p.angle_tol).max(0.0).to_radians();
+        let hi = (ang + p.angle_tol).min(180.0).to_radians();
+        (hi.cos(), lo.cos())
+    };
+    let (c12, c02, c01) = (cos_bounds(ang_a[0]), cos_bounds(ang_a[1]), cos_bounds(ang_a[2]));
+    let within = |u: &Vector3<f64>, lu: f64, v: &Vector3<f64>, lv: f64, b: (f64, f64)| -> bool {
+        let c = u.dot(v) / (lu * lv);
+        c >= b.0 && c <= b.1
+    };
 
     let mut out = Vec::new();
-    for (n0, v0) in &cands[0] {
-        for (n1, v1) in &cands[1] {
-            if (angle_deg(v0, v1) - ang_a[2]).abs() > p.angle_tol {
+    for (n0, v0, l0) in &cands[0] {
+        for (n1, v1, l1) in &cands[1] {
+            if !within(v0, *l0, v1, *l1, c01) {
                 continue;
             }
-            for (n2, v2) in &cands[2] {
-                if (angle_deg(v1, v2) - ang_a[0]).abs() > p.angle_tol
-                    || (angle_deg(v0, v2) - ang_a[1]).abs() > p.angle_tol
-                {
+            // cross product of the first two integer columns, reused for every n2
+            let x = n0.map(|e| e as i64).cross(&n1.map(|e| e as i64));
+            for (n2, v2, l2) in &cands[2] {
+                let det = x.dot(&n2.map(|e| e as i64));
+                if det.abs() != 1 || !within(v1, *l1, v2, *l2, c12) || !within(v0, *l0, v2, *l2, c02) {
                     continue;
                 }
-                let m = Matrix3::from_columns(&[*n0, *n1, *n2]);
-                let det = m.map(|e| e as i64);
-                let det = det[(0, 0)] * (det[(1, 1)] * det[(2, 2)] - det[(1, 2)] * det[(2, 1)])
-                    - det[(0, 1)] * (det[(1, 0)] * det[(2, 2)] - det[(1, 2)] * det[(2, 0)])
-                    + det[(0, 2)] * (det[(1, 0)] * det[(2, 1)] - det[(1, 1)] * det[(2, 0)]);
-                if det.abs() == 1 {
-                    out.push(m);
-                }
+                out.push(Matrix3::from_columns(&[*n0, *n1, *n2]));
             }
         }
     }
@@ -98,12 +104,12 @@ pub fn candidate_lattices(a: &Prepared, b: &Prepared, p: &MatchParams) -> Vec<Ma
 /// Starts from rounding and only scans neighbour images when the rounded image is
 /// further than `screen2` (where exactness matters for the accept/reject decision).
 #[inline]
-fn min_image(df: &Vector3<f64>, u: &Matrix3<f64>, screen2: f64) -> (f64, Vector3<f64>) {
+fn min_image(df: &Vector3<f64>, u: &Matrix3<f64>, screen2: f64, exact: bool) -> (f64, Vector3<f64>) {
     let r = df.map(|e| e - e.round());
     let c = u * r;
     let mut best = c.norm_squared();
     let mut best_r = r;
-    if best > screen2 {
+    if !exact && best > screen2 {
         for i in -1..=1 {
             for j in -1..=1 {
                 for k in -1..=1 {
@@ -129,6 +135,8 @@ struct Frame<'a> {
     u: Matrix3<f64>,
     tol2: f64,
     screen2: f64,
+    /// Rounding already yields the minimum image for anything within the screen radius.
+    exact: bool,
 }
 
 impl Frame<'_> {
@@ -148,7 +156,7 @@ impl Frame<'_> {
                 let mut row_ok = false;
                 for j in 0..m {
                     let df = self.bf[s + j] + t - fa;
-                    let (d2, _) = min_image(&df, &self.u, self.screen2);
+                    let (d2, _) = min_image(&df, &self.u, self.screen2, self.exact);
                     let ok = d2 <= self.screen2;
                     row_ok |= ok;
                     col_ok[j] |= ok;
@@ -161,7 +169,17 @@ impl Frame<'_> {
             if col_ok.iter().any(|&c| !c) {
                 return None;
             }
-            let asg = lap::solve(cost, m);
+            // If every row's minimum is in a distinct column, that is the optimal assignment.
+            let mut asg: Vec<usize> = (0..m)
+                .map(|i| {
+                    let row = &cost[i * m..(i + 1) * m];
+                    (0..m).min_by(|&x, &y| row[x].total_cmp(&row[y])).unwrap()
+                })
+                .collect();
+            let mut seen = vec![false; m];
+            if !asg.iter().all(|&c| !std::mem::replace(&mut seen[c], true)) {
+                asg = lap::solve(cost, m);
+            }
             for i in 0..m {
                 if cost[i * m + asg[i]] > self.screen2 {
                     return None;
@@ -176,7 +194,7 @@ impl Frame<'_> {
     fn score(&self, t: &Vector3<f64>, perm: &[usize]) -> (Vector3<f64>, f64, f64) {
         let n = perm.len();
         let disp: Vec<Vector3<f64>> = (0..n)
-            .map(|i| min_image(&(self.bf[perm[i]] + t - self.a.frac[i]), &self.u, self.screen2).1)
+            .map(|i| min_image(&(self.bf[perm[i]] + t - self.a.frac[i]), &self.u, self.screen2, self.exact).1)
             .collect();
         let mean = disp.iter().fold(Vector3::zeros(), |acc, d| acc + d) / n as f64;
         let mut sum2 = 0.0;
@@ -227,12 +245,21 @@ pub fn match_prepared(a: &Prepared, b: &Prepared, p: &MatchParams, early_exit: b
             Some(c) => c.l().transpose(),
             None => continue,
         };
+        // |x| <= screen and screen <= h_min/2 imply |r_i| <= 1/2, i.e. rounding is exact.
+        let exact = match u.try_inverse() {
+            Some(ui) => {
+                let rmax = (0..3).map(|i| ui.row(i).norm()).fold(0.0, f64::max);
+                screen2 * 4.0 * rmax * rmax <= 1.0
+            }
+            None => false,
+        };
         let frame = Frame {
             a,
             bf: b.frac.iter().map(|f| minv * f).collect(),
             u,
             tol2,
             screen2,
+            exact,
         };
         let fa0 = a.frac[as_];
         for j in as_..ae {

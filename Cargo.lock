@@ -12,6 +12,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "xtalmatch"
+version = "0.1.0"
+dependencies = [
+ "moyo",
+ "nalgebra",
+ "numpy",
+ "pyo3",
+ "rayon",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -543,17 +554,6 @@ checksum = "d920ac99c3c8edce110cb8d07dbb324d6d026011dce85b1e9355b70f0adacc4f"
 dependencies = [
  "bytemuck",
  "safe_arch",
-]
-
-[[package]]
-name = "xtalmatch"
-version = "0.1.0"
-dependencies = [
- "moyo",
- "nalgebra",
- "numpy",
- "pyo3",
- "rayon",
 ]
 
 [[package]]

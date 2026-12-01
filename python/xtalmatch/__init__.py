@@ -38,11 +38,12 @@ def to_raw(s: Any) -> Raw:
         frac = s.get_scaled_positions(wrap=False)
         num = s.numbers
     elif hasattr(s, "lattice") and hasattr(s, "frac_coords"):  # pymatgen Structure
-        if not s.is_ordered:
-            raise ValueError("disordered structures are not supported")
+        try:  # .specie raises on disordered sites; cheaper than s.is_ordered
+            num = [site.specie.Z for site in s]
+        except AttributeError:
+            raise ValueError("disordered structures are not supported") from None
         lat = s.lattice.matrix
         frac = s.frac_coords
-        num = [site.specie.Z for site in s]
     else:
         raise TypeError(f"unsupported structure type: {type(s)!r}")
     return (

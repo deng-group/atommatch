@@ -5,10 +5,16 @@ pairwise search.
 
 ## 1. Preparation
 
-1. **Primitive cell.** Pure translations are found with
-   [moyo](https://github.com/spglib/moyo) at `symprec`. Atoms are mapped into the
-   primitive cell and equivalent images are averaged. Positions are **not**
-   symmetrised, so distortions are kept.
+1. **Primitive cell** from pure translations, without a space-group search:
+   Niggli-reduce, then take candidate translations from one site of the rarest
+   species to the others. A candidate is screened at `2·symprec` (the anchor's own
+   error shifts every image), refined to the mean displacement, and verified at
+   `symprec` with a cell-list neighbour search. Each verified translation is a group
+   generator; the rest of the group comes from composing atom permutations, which
+   needs no further searching. The primitive basis is the integer Hermite basis of
+   `k·eᵢ` and `k·t` divided by `k`. Equivalent atoms are averaged; positions are
+   **not** symmetrised. If anything is inconsistent, it falls back to a full
+   [moyo](https://github.com/spglib/moyo) symmetry search.
 2. **Niggli reduction** of the lattice; fractional coordinates are transformed and wrapped.
 3. **Scaling** to a volume per atom of 1 (when `scale=True`).
 4. **Sort sites by species.** The composition key, `(Z, count)` per species, is
@@ -35,7 +41,8 @@ on each site of that species in B. For each translation:
    The anchored translation is at most `stol` away from the optimum, so this never
    throws away a true match, and it rejects most bad translations before any
    assignment is solved.
-2. **Assignment.** Per species, solve a linear assignment (Hungarian) on squared
+2. **Assignment.** If every atom's nearest partner is distinct, that is already the
+   optimal assignment. Otherwise solve a linear assignment (Hungarian) on squared
    distances.
 3. **Refinement.** Move the translation to the mean displacement. If the largest
    displacement still exceeds `stol`, reassign once at the refined translation.
@@ -44,10 +51,13 @@ on each site of that species in B. For each translation:
 `fit` returns at the first accepted match. `get_rms_dist` checks all candidates
 and keeps the lowest RMS.
 
-Minimum-image distances start from rounding the fractional difference, which is
-exact enough for reduced cells. The 26 neighbouring images are scanned only when
-the rounded distance is above the screening threshold, which is the only case
-where the exact value could change the decision.
+Minimum-image distances come from rounding the fractional difference. This is
+exact whenever the screening radius is at most half the smallest interplanar
+spacing, which holds for almost all reduced cells. Otherwise the 26 neighbouring
+images are scanned for pairs beyond the screen.
+
+The lattice search compares cosines against precomputed bounds and checks the
+integer determinant first, so the inner loop has no `acos` calls.
 
 ## 4. Batch
 
