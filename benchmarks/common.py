@@ -4,6 +4,7 @@ import os
 import platform
 import statistics
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -34,11 +35,16 @@ def environment(extra=()) -> dict:
         "python": platform.python_version(),
         "numpy": numpy.__version__,
         "atommatch": getattr(atommatch, "__version__", "dev"),
+        "command": " ".join(["python", *sys.argv]),
     }
     try:
-        env["atommatch_git"] = subprocess.run(
-            ["git", "-C", str(ROOT), "describe", "--always", "--dirty"], capture_output=True, text=True
-        ).stdout.strip()
+        git = ["git", "-C", str(ROOT)]
+        rev = subprocess.run([*git, "describe", "--always"], capture_output=True, text=True).stdout.strip()
+        # benchmarks/results is excluded: results written earlier in the same run are not
+        # a change to the code being measured
+        changed = subprocess.run([*git, "status", "--porcelain", "--untracked-files=no", "--", ".",
+                                  ":!benchmarks/results"], capture_output=True, text=True).stdout.strip()
+        env["atommatch_git"] = rev + ("-dirty" if changed else "")
     except OSError:
         pass
     from importlib.metadata import PackageNotFoundError, version
