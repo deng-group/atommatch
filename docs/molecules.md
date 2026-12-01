@@ -101,9 +101,9 @@ of them, so a single `GetBestRMS` call takes seconds.
 | ibuprofen | 33 | 6.3 ms | 0.74 ms | 1.7 ms |
 | cholesterol | 74 | 29 ms | 1.4 ms | 1690 ms |
 
-pymatgen's `HungarianOrderMatcher` is faster on large molecules but returns
-higher RMSDs (e.g. 1.88 vs 1.42 Å for cholesterol), because it aligns principal
-axes once instead of searching. For de-duplication, use `fit`, `group_labels`
+pymatgen's `HungarianOrderMatcher` is faster on large molecules: it aligns
+principal axes once, while `get_rmsd` searches many rotation seeds. The search costs
+time but can find lower RMSDs (for cholesterol 1.42 Å versus 1.88 Å). For de-duplication, use `fit`, `group_labels`
 or `Index`. These are far faster than `get_rmsd` because the bounds and early
 exit skip most of the work.
 

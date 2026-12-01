@@ -1,8 +1,16 @@
-# Differences from pymatgen
+# Relation to pymatgen
 
-atommatch has its own semantics. It is not a bit-for-bit port of
-`StructureMatcher`. On ordinary cases the verdicts agree (see
-[Benchmarks](benchmarks.md)), and RMS values agree to about 1e-15 when both match.
+atommatch builds on pymatgen's `StructureMatcher` (S. P. Ong et al., *Comput. Mater. Sci.* **68**, 314 (2013)), the reference
+implementation of crystal structure matching. The lattice search, the averaged
+lattice, the default tolerances (`ltol`, `stol`, `angle_tol`) and the distance units
+all follow it, and pymatgen is the reference in our tests and benchmarks. On
+ordinary cases the verdicts agree (see [Benchmarks](benchmarks.md)), and RMS values
+agree to about 1e-15 when both match.
+
+atommatch is not a port, though. It handles a narrower set of cases so that it can
+be fast in high-throughput loops. pymatgen handles far more (oxidation states,
+disorder, custom comparators, mappings and transformations) and is the better choice
+whenever you need those, or when speed is not the bottleneck.
 
 | | pymatgen `StructureMatcher` | atommatch |
 |---|---|---|
@@ -15,7 +23,9 @@ atommatch has its own semantics. It is not a bit-for-bit port of
 | Mappings / transformations | `get_mapping`, `get_transformation` | not yet |
 
 !!! note "Noisy conventional cells"
-    pymatgen's `get_primitive_structure` often fails on slightly perturbed
-    conventional cells (e.g. spinel with 0.05 Å noise stays 56 atoms instead of
-    14), so `fit` returns `False` unless `attempt_supercell=True`. atommatch
-    finds the primitive cell in these cases and matches them.
+    The two choose the primitive-cell tolerance differently. pymatgen uses a fixed
+    tolerance; atommatch ties it to `stol`. For a conventional cell with added noise
+    (for example spinel with 0.05 Å noise), pymatgen's default keeps the 56-atom cell
+    while atommatch reduces it to 14 atoms. The verdicts then differ, unless pymatgen
+    is run with `attempt_supercell=True`. This is why a few benchmark rows show
+    different verdicts.

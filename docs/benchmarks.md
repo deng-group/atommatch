@@ -46,8 +46,8 @@ a hot loop.
 | 20 | 0.04 s | 0.8 ms | 49× |
 | 100 | 0.32 s | 2.3 ms | 139× |
 
-The N = 20 group counts differ because of the pymatgen primitive-cell failure
-described in [Differences from pymatgen](pymatgen.md).
+The N = 20 group counts differ because the two choose the primitive-cell tolerance
+differently for noisy conventional cells (see [Relation to pymatgen](pymatgen.md)).
 
 ## Grouping at scale (N = 2000, 12-atom Li₂O)
 

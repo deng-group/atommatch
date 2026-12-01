@@ -10,7 +10,7 @@ nav = [
   { "User guide" = "guide.md" },
   { "Molecules" = "molecules.md" },
   { "How it works" = "algorithm.md" },
-  { "Differences from pymatgen" = "pymatgen.md" },
+  { "Relation to pymatgen" = "pymatgen.md" },
   { "Benchmarks" = "benchmarks.md" },
   { "API reference" = "api.md" },
 ]

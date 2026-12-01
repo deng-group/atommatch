@@ -9,7 +9,7 @@
 
 atommatch tells you whether two structures are the same, for both crystals and molecules.
 
-- **Crystals** count as the same when they differ only by choice of unit cell, supercell, rotation, origin, atom order, or small distortions. It does the same job as pymatgen's `StructureMatcher`, 30–250× faster.
+- **Crystals** count as the same when they differ only by choice of unit cell, supercell, rotation, origin, atom order, or small distortions. It follows the approach of pymatgen's `StructureMatcher` and is 30–250× faster on the cases it covers.
 - **Molecules** count as the same when, after the best rotation, translation and ordering of atoms of each element, their RMSD is within a tolerance. It de-duplicates conformer ensembles 30–700× faster than RDKit, with the same groupings in our tests.
 
 The matching runs in Rust. Each structure is prepared once (primitive cell, reduced lattice, cached lattice vectors), and batch work runs in parallel on all cores.
@@ -146,15 +146,17 @@ Molecules are centred, then compared with exact lower bounds on the RMSD (sorted
 
 Details are in [How it works](https://deng-group.github.io/atommatch/algorithm/).
 
-## Differences from pymatgen (crystals)
+## Relation to pymatgen
 
-atommatch is not a line-by-line port of `StructureMatcher`:
+atommatch builds on the ideas of pymatgen's `StructureMatcher` (S. P. Ong et al., *Comput. Mater. Sci.* **68**, 314 (2013)), which is the reference for structure matching in materials science and the tool we check every result against. atommatch covers a narrower set of cases in exchange for speed in high-throughput loops; pymatgen remains the more general and better choice for most other work.
+
+The two make some different design choices for crystals:
 
 - Supercells are handled by reducing to the primitive cell. There is no `attempt_supercell` option, and two structures match only if their primitive cells have the same composition.
-- Elements are compared by atomic number. Oxidation states, disordered structures and species-agnostic matching are not supported yet.
-- pymatgen sometimes fails to find the primitive cell of a slightly distorted conventional cell, and then reports no match. atommatch finds the primitive cell in these cases.
+- Elements are compared by atomic number. Oxidation states, disordered structures, species-agnostic matching and mappings between structures are pymatgen features that atommatch does not have.
+- The primitive-cell tolerance scales with `stol`. For noisy conventional cells this can reduce a cell that pymatgen's default tolerance leaves as it is; in that case the two give different verdicts unless pymatgen is run with `attempt_supercell=True`.
 
-See [Differences from pymatgen](https://deng-group.github.io/atommatch/pymatgen/).
+See [Relation to pymatgen](https://deng-group.github.io/atommatch/pymatgen/).
 
 ## Development
 
@@ -187,6 +189,10 @@ CI runs the Rust and Python tests and a strict docs build on every push.
 ## Related
 
 [atombatch](https://github.com/deng-group/atombatch) batches energy and force evaluations from many ASE tasks into shared MLIP calls. Together they cover generating and relaxing many candidate structures, then removing the duplicates.
+
+## Acknowledgements
+
+atommatch would not exist without pymatgen and its `StructureMatcher` by Shyue Ping Ong and the pymatgen developers. Its algorithm, default tolerances and units follow theirs, and pymatgen is used throughout the tests and benchmarks as the reference. Lattice reduction uses [moyo](https://github.com/spglib/moyo), and molecule benchmarks compare with [RDKit](https://www.rdkit.org/).
 
 ## License
 
