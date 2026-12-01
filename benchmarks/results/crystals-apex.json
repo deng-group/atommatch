@@ -1,0 +1,325 @@
+{
+ "environment": {
+  "cpu": "13th Gen Intel(R) Core(TM) i9-13900KF",
+  "logical_cpus": 32,
+  "rayon_threads": "all",
+  "os": "Linux 5.14.0-687.39.1.el9_8.x86_64",
+  "python": "3.12.13",
+  "numpy": "2.5.5",
+  "atommatch": "dev",
+  "atommatch_git": "f82780d-dirty",
+  "pymatgen": "2026.10.24"
+ },
+ "results": {
+  "pairwise": [
+   {
+    "case": "rocksalt, conventional (8 atoms)",
+    "atoms": 8,
+    "pymatgen": 0.0037899482995271683,
+    "pymatgen_supercell": 0.0036974549293518066,
+    "pymatgen_cached": 0.0005503259599208832,
+    "atommatch": 3.6271325214370366e-05,
+    "verdicts": [
+     "True",
+     "True",
+     true
+    ]
+   },
+   {
+    "case": "corundum, conventional (30 atoms)",
+    "atoms": 30,
+    "pymatgen": 0.003607437014579773,
+    "pymatgen_supercell": 0.004666516557335854,
+    "pymatgen_cached": 0.0006890451507781868,
+    "atommatch": 6.994316068092263e-05,
+    "verdicts": [
+     false,
+     "True",
+     true
+    ]
+   },
+   {
+    "case": "spinel, primitive (14 atoms)",
+    "atoms": 14,
+    "pymatgen": 0.0023340340703725815,
+    "pymatgen_supercell": 0.002351868897676468,
+    "pymatgen_cached": 0.0008921990240061725,
+    "atommatch": 5.7788918147215974e-05,
+    "verdicts": [
+     "True",
+     "True",
+     true
+    ]
+   },
+   {
+    "case": "spinel, conventional (56 atoms)",
+    "atoms": 56,
+    "pymatgen": 0.006319722160696983,
+    "pymatgen_supercell": 0.006704529747366905,
+    "pymatgen_cached": 0.001389807036944798,
+    "atommatch": 0.00012150393885295123,
+    "verdicts": [
+     "True",
+     "True",
+     true
+    ]
+   },
+   {
+    "case": "spinel 2x2x2 (448 atoms)",
+    "atoms": 448,
+    "pymatgen": 0.28017808869481087,
+    "pymatgen_supercell": 0.3347297366708517,
+    "pymatgen_cached": 0.009384557604789734,
+    "atommatch": 0.0010236290738333104,
+    "verdicts": [
+     false,
+     "True",
+     true
+    ]
+   },
+   {
+    "case": "random Li2O (12 atoms)",
+    "atoms": 12,
+    "pymatgen": 0.002564573660492897,
+    "pymatgen_supercell": 0.002489611506462097,
+    "pymatgen_cached": 0.0009408825460602256,
+    "atommatch": 3.280591271403763e-05,
+    "verdicts": [
+     "True",
+     "True",
+     true
+    ]
+   },
+   {
+    "case": "random Li2O (24 atoms)",
+    "atoms": 24,
+    "pymatgen": 0.00348864309489727,
+    "pymatgen_supercell": 0.003580639138817787,
+    "pymatgen_cached": 0.0014977645354740548,
+    "atommatch": 5.350044004530775e-05,
+    "verdicts": [
+     "True",
+     "True",
+     true
+    ]
+   }
+  ],
+  "agreement": [
+   {
+    "label": "Li2O noise 0.0 \u00c5",
+    "n": 100,
+    "pmg_match": 0.99,
+    "am_match": 0.99,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0
+   },
+   {
+    "label": "Li2O noise 0.2 \u00c5",
+    "n": 100,
+    "pmg_match": 0.99,
+    "am_match": 0.99,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0
+   },
+   {
+    "label": "Li2O noise 0.4 \u00c5",
+    "n": 100,
+    "pmg_match": 1.0,
+    "am_match": 1.0,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0
+   },
+   {
+    "label": "Li2O noise 0.6 \u00c5",
+    "n": 100,
+    "pmg_match": 1.0,
+    "am_match": 1.0,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0
+   },
+   {
+    "label": "Li2O noise 0.8 \u00c5",
+    "n": 100,
+    "pmg_match": 0.91,
+    "am_match": 0.91,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0
+   },
+   {
+    "label": "Li2O unrelated",
+    "n": 100,
+    "pmg_match": 0.0,
+    "am_match": 0.0,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0
+   },
+   {
+    "label": "Si copies",
+    "n": 50,
+    "pmg_match": 1.0,
+    "am_match": 1.0,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0
+   },
+   {
+    "label": "Si unrelated",
+    "n": 50,
+    "pmg_match": 0.0,
+    "am_match": 0.0,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0
+   },
+   {
+    "label": "NaCl copies",
+    "n": 50,
+    "pmg_match": 1.0,
+    "am_match": 1.0,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0
+   },
+   {
+    "label": "NaCl unrelated",
+    "n": 50,
+    "pmg_match": 0.0,
+    "am_match": 0.0,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0
+   },
+   {
+    "label": "SrTiO copies",
+    "n": 50,
+    "pmg_match": 1.0,
+    "am_match": 1.0,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0
+   },
+   {
+    "label": "SrTiO unrelated",
+    "n": 50,
+    "pmg_match": 0.0,
+    "am_match": 0.0,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0
+   },
+   {
+    "label": "LiFePO copies",
+    "n": 50,
+    "pmg_match": 1.0,
+    "am_match": 1.0,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0
+   },
+   {
+    "label": "LiFePO unrelated",
+    "n": 50,
+    "pmg_match": 0.0,
+    "am_match": 0.0,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0
+   },
+   {
+    "label": "LiLaZrO copies",
+    "n": 50,
+    "pmg_match": 1.0,
+    "am_match": 1.0,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0
+   },
+   {
+    "label": "LiLaZrO unrelated",
+    "n": 50,
+    "pmg_match": 0.0,
+    "am_match": 0.0,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0
+   },
+   {
+    "label": "supercell copies, noise 0.0 \u00c5",
+    "n": 50,
+    "pmg_match": 1.0,
+    "am_match": 1.0,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0,
+    "sc_match": 1.0,
+    "agree_sc": 1.0,
+    "sc_only": 0,
+    "am_only_sc": 0
+   },
+   {
+    "label": "supercell copies, noise 0.05 \u00c5",
+    "n": 50,
+    "pmg_match": 1.0,
+    "am_match": 1.0,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0,
+    "sc_match": 1.0,
+    "agree_sc": 1.0,
+    "sc_only": 0,
+    "am_only_sc": 0
+   },
+   {
+    "label": "supercells of unrelated structures",
+    "n": 20,
+    "pmg_match": 0.0,
+    "am_match": 0.0,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0,
+    "sc_match": 0.0,
+    "agree_sc": 1.0,
+    "sc_only": 0,
+    "am_only_sc": 0
+   },
+   {
+    "label": "near the stol boundary",
+    "n": 200,
+    "pmg_match": 0.78,
+    "am_match": 0.78,
+    "agree": 1.0,
+    "pmg_only": 0,
+    "am_only": 0,
+    "disagreement_margin": [],
+    "max_dist_range": [
+     0.1670435758267684,
+     0.33300429719733826
+    ]
+   }
+  ],
+  "grouping": [
+   {
+    "n": 20,
+    "pymatgen": 0.037842705845832825,
+    "pmg_groups": 12,
+    "am_1thread": 0.0003493422221752905,
+    "am_all": 0.0003802452236413956,
+    "am_groups": 12
+   },
+   {
+    "n": 100,
+    "pymatgen": 0.363107368350029,
+    "pmg_groups": 29,
+    "am_1thread": 0.0020932510657154994,
+    "am_all": 0.0018131981507457536,
+    "am_groups": 29
+   }
+  ]
+ }
+}

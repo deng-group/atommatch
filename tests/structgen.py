@@ -46,7 +46,12 @@ def disguise(s: Structure, rng, noise=0.0, supercell=None, strain=0.0) -> Struct
     perm = rng.permutation(len(s))
     out = Structure(Lattice(lat), [s.species[i] for i in perm], frac[perm])
     if noise:
-        out.perturb(noise)
+        # same as Structure.perturb(noise) with its default min_distance=0 (each site
+        # moves a uniform random distance in [0, noise] Å in a random direction), but
+        # drawn from `rng` so that results are reproducible
+        d = rng.normal(size=(len(out), 3))
+        d *= rng.uniform(0, noise, size=(len(out), 1)) / np.linalg.norm(d, axis=1, keepdims=True)
+        out = Structure(out.lattice, out.species, out.cart_coords + d, coords_are_cartesian=True)
     return out
 
 

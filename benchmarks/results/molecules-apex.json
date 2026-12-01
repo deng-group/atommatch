@@ -1,0 +1,165 @@
+{
+ "environment": {
+  "cpu": "13th Gen Intel(R) Core(TM) i9-13900KF",
+  "logical_cpus": 32,
+  "rayon_threads": "all",
+  "os": "Linux 5.14.0-687.39.1.el9_8.x86_64",
+  "python": "3.12.13",
+  "numpy": "2.5.5",
+  "atommatch": "dev",
+  "atommatch_git": "f82780d-dirty",
+  "pymatgen": "2026.10.24",
+  "rdkit": "2026.9.3"
+ },
+ "results": {
+  "pairwise": [
+   {
+    "molecule": "ethanol",
+    "atoms": 9,
+    "atommatch": {
+     "time": 1.609788682216253e-05,
+     "rmsd": 0.411298824887648
+    },
+    "pmg_hungarian": {
+     "time": 0.0003880150616168976,
+     "rmsd": 0.4630620809200147
+    },
+    "pmg_bruteforce": {
+     "time": 0.020585136488080025,
+     "rmsd": 0.4112988248876481
+    },
+    "rdkit": {
+     "time": 1.144122950819008e-05,
+     "rmsd": 0.4112988248876469
+    }
+   },
+   {
+    "molecule": "caffeine",
+    "atoms": 24,
+    "atommatch": {
+     "time": 5.205511218971676e-05,
+     "rmsd": 9.955627178537065e-05
+    },
+    "pmg_hungarian": {
+     "time": 0.0004085445612230722,
+     "rmsd": 0.00010147448784528116
+    },
+    "rdkit": {
+     "time": 0.00019668958306607632,
+     "rmsd": 9.955629241865665e-05
+    }
+   },
+   {
+    "molecule": "octanol",
+    "atoms": 27,
+    "atommatch": {
+     "time": 0.00031317669008649996,
+     "rmsd": 0.7640653793007803
+    },
+    "pmg_hungarian": {
+     "time": 0.0004272879159543663,
+     "rmsd": 0.8531434190558821
+    },
+    "rdkit": {
+     "time": 0.0007021150714348233,
+     "rmsd": 1.2164085630071597
+    }
+   },
+   {
+    "molecule": "ibuprofen",
+    "atoms": 33,
+    "atommatch": {
+     "time": 0.006777044917855944,
+     "rmsd": 1.176351336874322
+    },
+    "pmg_hungarian": {
+     "time": 0.00047589207275046245,
+     "rmsd": 1.571518753633939
+    },
+    "rdkit": {
+     "time": 0.0017291726544499397,
+     "rmsd": 1.8123040014600849
+    }
+   },
+   {
+    "molecule": "cholesterol",
+    "atoms": 74,
+    "atommatch": {
+     "time": 0.0318202693015337,
+     "rmsd": 1.4156226631817812
+    },
+    "pmg_hungarian": {
+     "time": 0.0008805104914833518,
+     "rmsd": 1.8748404393139408
+    },
+    "rdkit": {
+     "time": 1.7564148027449846,
+     "rmsd": 2.6622576568691594
+    }
+   }
+  ],
+  "dedup": [
+   {
+    "molecule": "caffeine",
+    "conformers": 300,
+    "atommatch": 0.0026880046352744102,
+    "am_unique": 1,
+    "rdkit": 0.07167094014585018,
+    "rdkit_unique": 1,
+    "same_grouping": 1.0,
+    "pairs": 2000,
+    "verdict_agree": 1.0,
+    "am_only": 0,
+    "rdkit_only": 0,
+    "rmsd_equal": 1.0,
+    "am_lower": 0.0,
+    "am_higher": 0.0
+   },
+   {
+    "molecule": "octanol",
+    "conformers": 300,
+    "atommatch": 0.031684210523962975,
+    "am_unique": 231,
+    "rdkit": 23.974844731390476,
+    "rdkit_unique": 231,
+    "same_grouping": 1.0,
+    "pairs": 2125,
+    "verdict_agree": 1.0,
+    "am_only": 0,
+    "rdkit_only": 0,
+    "rmsd_equal": 0.06164705882352941,
+    "am_lower": 0.9374117647058824,
+    "am_higher": 0.0009411764705882353
+   },
+   {
+    "molecule": "ibuprofen",
+    "conformers": 300,
+    "atommatch": 0.06532810255885124,
+    "am_unique": 36,
+    "rdkit": 7.820877617225051,
+    "rdkit_unique": 36,
+    "same_grouping": 1.0,
+    "pairs": 3000,
+    "verdict_agree": 1.0,
+    "am_only": 0,
+    "rdkit_only": 0,
+    "rmsd_equal": 0.035,
+    "am_lower": 0.965,
+    "am_higher": 0.0
+   },
+   {
+    "molecule": "cholesterol",
+    "conformers": 300,
+    "atommatch": 0.7465010676532984,
+    "am_unique": 300,
+    "pairs": 12,
+    "verdict_agree": 1.0,
+    "am_only": 0,
+    "rdkit_only": 0,
+    "rmsd_equal": 0.0,
+    "am_lower": 1.0,
+    "am_higher": 0.0
+   }
+  ]
+ }
+}

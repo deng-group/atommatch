@@ -76,30 +76,50 @@ pairs it can report a value above the true minimum.
 
 ## Performance
 
-Measured with `benchmarks/bench_mol.py` on an Intel i9-13900KF (32 threads). Conformers are RDKit
+Measured with `benchmarks/bench_mol.py` (raw results in `benchmarks/results/molecules-apex.json`) on an Intel i9-13900KF with Python 3.12, pymatgen 2026.10.24 and RDKit 2026.09.3; times are medians after a warm-up call. Conformers are RDKit
 ETKDG + MMFF. RDKit grouping uses the same greedy rule with `GetBestRMS`.
 
 **De-duplicating 300 conformers at 0.25 Å (all atoms, including H):**
 
 | Molecule | Atoms | atommatch | RDKit | Speedup | Unique (both) | Same groups |
 |---|---:|---:|---:|---:|---:|---|
-| caffeine | 24 | 2.4 ms | 69 ms | 28× | 1 | yes |
-| octanol | 27 | 32 ms | 22.8 s | 715× | 231 | yes |
-| ibuprofen | 33 | 70 ms | 7.4 s | 106× | 36 | yes |
-| cholesterol | 74 | 1.08 s | not run (1.7 s per pair) | — | 300 | — |
+| caffeine | 24 | 2.7 ms | 72 ms | 27× | 1 | yes |
+| octanol | 27 | 32 ms | 24.0 s | 757× | 231 | yes |
+| ibuprofen | 33 | 65 ms | 7.8 s | 120× | 36 | yes |
+| cholesterol | 74 | 0.75 s | not run (1.8 s per pair) | — | 300 | — |
 
 RDKit enumerates bond-graph symmetries, and cholesterol has more than 100 000
 of them, so a single `GetBestRMS` call takes seconds.
+
+**Pair agreement with RDKit.** These pairs were sampled from the same ensembles:
+random pairs, plus pairs whose RMSD is within 0.1 Å of the 0.25 Å threshold. For
+each pair, `fit` is compared with "RDKit RMSD ≤ 0.25 Å", and `get_rmsd` with
+RDKit's RMSD:
+
+| Molecule | Pairs | Same verdict | atommatch RMSD equal | lower | higher |
+|---|---:|---:|---:|---:|---:|
+| caffeine | 2000 | 100 % | 100 % | 0 % | 0 % |
+| octanol | 2125 | 100 % | 6.2 % | 93.7 % | 0.1 % (2 pairs) |
+| ibuprofen | 3000 | 100 % | 3.5 % | 96.5 % | 0 % |
+| cholesterol | 12 | 100 % | 0 % | 100 % | 0 % |
+
+What the RMSD columns mean:
+
+- **Lower** is expected. atommatch may swap any two atoms of the same element,
+  while RDKit only uses swaps that preserve the bond graph, so atommatch can find a
+  smaller RMSD.
+- **Higher** means atommatch's search missed the optimum that RDKit found. That
+  happened for 2 octanol pairs, and no verdict changed.
 
 **Single pair, `get_rmsd` (thorough search):**
 
 | Molecule | Atoms | atommatch | pymatgen Hungarian | RDKit GetBestRMS |
 |---|---:|---:|---:|---:|
-| ethanol | 9 | 0.09 ms | 3.5 ms | 0.25 ms |
-| caffeine | 24 | 0.06 ms | 0.63 ms | 0.21 ms |
-| octanol | 27 | 0.30 ms | 0.65 ms | 0.71 ms |
-| ibuprofen | 33 | 6.3 ms | 0.74 ms | 1.7 ms |
-| cholesterol | 74 | 29 ms | 1.4 ms | 1690 ms |
+| ethanol | 9 | 0.016 ms | 0.39 ms | 0.011 ms |
+| caffeine | 24 | 0.052 ms | 0.41 ms | 0.20 ms |
+| octanol | 27 | 0.31 ms | 0.43 ms | 0.70 ms |
+| ibuprofen | 33 | 6.8 ms | 0.48 ms | 1.7 ms |
+| cholesterol | 74 | 32 ms | 0.88 ms | 1760 ms |
 
 pymatgen's `HungarianOrderMatcher` is faster on large molecules: it aligns
 principal axes once, while `get_rmsd` searches many rotation seeds. The search costs
