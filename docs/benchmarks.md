@@ -137,6 +137,27 @@ other jobs distort the timings; `--force` runs it anyway. The load at start is s
 with the results. pymatgen's reference verdicts, which are not timed, are computed in
 parallel processes.
 
+## Ablation
+
+`benchmarks/ablation.py` measures what each optimisation contributes. It times fixed
+workloads with everything on, with each optimisation switched off in turn, and with all
+of them off. Switching one off replaces it with the plain version it speeds up; the
+answers stay the same (`tests/test_ablation.py`, `src/ablation.rs`).
+
+The switches exist only in a build with the `ablation` cargo feature, so normal builds
+contain only the optimised code:
+
+```bash
+.venv/bin/maturin develop --release --features ablation
+.venv/bin/python benchmarks/ablation.py
+```
+
+The script uses two benchmark-only hooks, which are not part of the public API:
+
+- `atommatch._core._ablation_switches()` lists the switch names (empty in normal builds).
+- `Matcher(..., _disable=[...])` and `MoleculeMatcher(..., _disable=[...])` switch off
+  the named optimisations. Normal builds reject any name.
+
 ## Profiling
 
 `examples/profile.rs` times preparation, `fit`, the full RMS search and the lattice

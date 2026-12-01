@@ -1,5 +1,6 @@
 //! Structure container and the per-structure preprocessing done once before matching.
 
+use crate::ablation::{Disabled, Technique};
 use moyo::base::{AngleTolerance, Cell, Lattice};
 use moyo::data::Setting;
 use moyo::MoyoDataset;
@@ -42,6 +43,8 @@ pub struct PrepOptions {
     pub symprec: Option<f64>,
     /// Site tolerance of the matcher (fraction of (V/N)^(1/3)); used for the automatic symprec.
     pub stol: f64,
+    /// Optimisations switched off (ablation builds only; always empty otherwise).
+    pub disabled: Disabled,
 }
 
 impl PrepOptions {
@@ -172,7 +175,10 @@ fn primitive_cell_moyo(x: &Xtal, symprec: f64) -> Option<Xtal> {
     Some(Xtal { lattice, frac, species })
 }
 
-fn primitive_cell(x: &Xtal, symprec: f64) -> Option<Xtal> {
+fn primitive_cell(x: &Xtal, symprec: f64, disabled: Disabled) -> Option<Xtal> {
+    if disabled.has(Technique::OwnPrimitive) {
+        return primitive_cell_moyo(x, symprec);
+    }
     match crate::primitive::find(x, symprec) {
         crate::primitive::Primitive::Reduced(p) => Some(p),
         crate::primitive::Primitive::AlreadyPrimitive => None,
@@ -182,7 +188,7 @@ fn primitive_cell(x: &Xtal, symprec: f64) -> Option<Xtal> {
 
 pub fn prepare(x: &Xtal, opt: &PrepOptions) -> Prepared {
     let base = if opt.primitive && x.natoms() > 1 {
-        primitive_cell(x, opt.symprec_for(x)).unwrap_or_else(|| x.clone())
+        primitive_cell(x, opt.symprec_for(x), opt.disabled).unwrap_or_else(|| x.clone())
     } else {
         x.clone()
     };
@@ -251,7 +257,7 @@ mod tests {
     use super::*;
     use crate::testutil::*;
 
-    const OPT: PrepOptions = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3 };
+    const OPT: PrepOptions = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3, disabled: Disabled::NONE };
 
     #[test]
     fn from_rows_stores_vectors_as_columns() {
@@ -285,7 +291,7 @@ mod tests {
     #[test]
     fn prepare_without_primitive_or_scale_keeps_cell() {
         let x = rocksalt();
-        let p = prepare(&x, &PrepOptions { primitive: false, scale: false, symprec: None, stol: 0.3 });
+        let p = prepare(&x, &PrepOptions { primitive: false, scale: false, symprec: None, stol: 0.3, disabled: Disabled::NONE });
         assert_eq!(p.frac.len(), 8);
         assert_eq!(p.key, vec![(11, 4), (17, 4)]);
         let v = x.lattice.determinant().abs();

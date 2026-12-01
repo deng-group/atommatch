@@ -20,6 +20,8 @@ numpy = { version = "0.30", optional = true }
 [features]
 default = ["python"]
 python = ["pyo3", "numpy"]
+# Switches that turn off single optimisations, for benchmarks/ablation.py only.
+ablation = []
 
 [profile.release]
 lto = "thin"

@@ -8,7 +8,7 @@ use io::read;
 
 fn main() {
     let path = std::env::args().nth(1).unwrap();
-    let opt = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3 };
+    let opt = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3, disabled: _core::ablation::Disabled::NONE };
     let p = MatchParams::default();
     println!("{:<14}{:>6}{:>12}{:>12}{:>12}{:>8}{:>10}", "case", "nprim", "prep us", "fit us", "rms us", "nlat", "lat us");
     for (name, a, b) in read(&path) {

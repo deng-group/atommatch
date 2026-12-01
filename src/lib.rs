@@ -1,3 +1,4 @@
+pub mod ablation;
 pub mod batch;
 pub mod lap;
 pub mod lattice;

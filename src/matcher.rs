@@ -1,5 +1,6 @@
 //! Site matching of two prepared structures over the candidate lattices.
 
+use crate::ablation::{Disabled, Technique};
 use crate::lap;
 pub use crate::lattice::MatchParams;
 use crate::lattice::{candidate_lattices, minima_compatible};
@@ -51,6 +52,7 @@ struct Frame<'a> {
     screen2: f64,
     /// Rounding already yields the minimum image for anything within the screen radius.
     exact: bool,
+    disabled: Disabled,
 }
 
 /// Buffers reused across all lattices and translations of one comparison, so the hot
@@ -66,10 +68,62 @@ struct Scratch {
     bf: Vec<Vector3<f64>>,
 }
 
+/// Optimal assignment of the `m` x `m` matrix `cost` (row-major) into `asg`.
+fn optimal_assignment(cost: &[f64], m: usize, asg: &mut Vec<usize>, seen: &mut Vec<bool>, disabled: Disabled) {
+    if disabled.has(Technique::GreedyAssignment) {
+        *asg = lap::solve(cost, m);
+        return;
+    }
+    // If every row's minimum is in a distinct column, that is the optimal assignment.
+    asg.clear();
+    for i in 0..m {
+        let row = &cost[i * m..(i + 1) * m];
+        asg.push((0..m).min_by(|&x, &y| row[x].total_cmp(&row[y])).unwrap());
+    }
+    seen.clear();
+    seen.resize(m, false);
+    if !asg.iter().all(|&c| !std::mem::replace(&mut seen[c], true)) {
+        *asg = lap::solve(cost, m);
+    }
+}
+
 impl Frame<'_> {
     /// Assign B sites to A sites under translation `t` (added to B coords) into `sc.perm`
-    /// (per A site, the index of its B site). Returns false if infeasible within `screen2`.
+    /// (per A site, the index of its B site). Returns false if infeasible.
     fn assign(&self, t: &Vector3<f64>, order: &[usize], sc: &mut Scratch) -> bool {
+        if self.disabled.has(Technique::Screen) {
+            self.assign_plain(t, order, sc)
+        } else {
+            self.assign_screened(t, order, sc)
+        }
+    }
+
+    /// `assign` without the screen: exact minimum-image costs and an optimal assignment
+    /// for every species; the caller's tolerance test decides.
+    fn assign_plain(&self, t: &Vector3<f64>, order: &[usize], sc: &mut Scratch) -> bool {
+        sc.perm.clear();
+        sc.perm.resize(self.a.frac.len(), 0);
+        for &g in order {
+            let (_, s, e) = self.a.groups[g];
+            let m = e - s;
+            sc.cost.clear();
+            for i in 0..m {
+                for j in 0..m {
+                    let df = self.bf[s + j] + t - self.a.frac[s + i];
+                    sc.cost.push(min_image(&df, &self.u, 0.0, false).0);
+                }
+            }
+            optimal_assignment(&sc.cost, m, &mut sc.asg, &mut sc.seen, self.disabled);
+            for i in 0..m {
+                sc.perm[s + i] = s + sc.asg[i];
+            }
+        }
+        true
+    }
+
+    /// `assign` that gives up as soon as some site has no partner within `screen2`, which
+    /// no translation refinement could bring within the tolerance.
+    fn assign_screened(&self, t: &Vector3<f64>, order: &[usize], sc: &mut Scratch) -> bool {
         let n = self.a.frac.len();
         sc.perm.clear();
         sc.perm.resize(n, 0);
@@ -98,18 +152,7 @@ impl Frame<'_> {
             if sc.col_ok.iter().any(|&c| !c) {
                 return false;
             }
-            // If every row's minimum is in a distinct column, that is the optimal assignment.
-            sc.asg.clear();
-            for i in 0..m {
-                let row = &sc.cost[i * m..(i + 1) * m];
-                sc.asg.push((0..m).min_by(|&x, &y| row[x].total_cmp(&row[y])).unwrap());
-            }
-            sc.seen.clear();
-            sc.seen.resize(m, false);
-            let seen = &mut sc.seen;
-            if !sc.asg.iter().all(|&c| !std::mem::replace(&mut seen[c], true)) {
-                sc.asg = lap::solve(&sc.cost, m);
-            }
+            optimal_assignment(&sc.cost, m, &mut sc.asg, &mut sc.seen, self.disabled);
             for i in 0..m {
                 if sc.cost[i * m + sc.asg[i]] > self.screen2 {
                     return false;
@@ -154,6 +197,7 @@ struct Pair<'a> {
     order: Vec<usize>,
     /// Site range of the anchor species (the least populated one).
     anchor_range: (usize, usize),
+    disabled: Disabled,
 }
 
 impl<'a> Pair<'a> {
@@ -172,6 +216,7 @@ impl<'a> Pair<'a> {
             screen2: 4.0 * tol * tol,
             order,
             anchor_range: (s, e),
+            disabled: p.disabled,
         }
     }
 
@@ -184,7 +229,7 @@ impl<'a> Pair<'a> {
         let gavg = (self.ga + lb.transpose() * lb) * 0.5;
         let u = gavg.cholesky()?.l().transpose();
         // |x| <= screen and screen <= h_min/2 imply |r_i| <= 1/2, i.e. rounding is exact.
-        let exact = match u.try_inverse() {
+        let exact = !self.disabled.has(Technique::ExactRounding) && match u.try_inverse() {
             Some(ui) => {
                 let rmax = (0..3).map(|i| ui.row(i).norm()).fold(0.0, f64::max);
                 self.screen2 * 4.0 * rmax * rmax <= 1.0
@@ -193,7 +238,7 @@ impl<'a> Pair<'a> {
         };
         bf.clear();
         bf.extend(self.b.frac.iter().map(|f| minv * f));
-        Some(Frame { a: self.a, bf, u, screen2: self.screen2, exact })
+        Some(Frame { a: self.a, bf, u, screen2: self.screen2, exact, disabled: self.disabled })
     }
 
     /// Assign, refine and test one anchored translation `t0`.
@@ -249,7 +294,7 @@ impl<'a> Pair<'a> {
 /// Match `b` onto `a`. With `early_exit`, returns the first match found;
 /// otherwise the match with the smallest RMS displacement.
 pub fn match_prepared(a: &Prepared, b: &Prepared, p: &MatchParams, early_exit: bool) -> Option<MatchResult> {
-    if a.key != b.key || !minima_compatible(a, b, p) {
+    if a.key != b.key || (!p.disabled.has(Technique::MinimaFilter) && !minima_compatible(a, b, p)) {
         return None;
     }
     if a.frac.is_empty() {
@@ -270,7 +315,7 @@ pub fn match_prepared(a: &Prepared, b: &Prepared, p: &MatchParams, early_exit: b
             return Some(r);
         }
     }
-    let (lattices, orbit) = distinct_lattices(lattices, a);
+    let (lattices, orbit) = if p.disabled.has(Technique::Symmetry) { (lattices, None) } else { distinct_lattices(lattices, a) };
     let anchors: &[usize] = orbit.unwrap_or(&default_anchor);
     for m in &lattices {
         if let Some(r) = pair.search_lattice(m, anchors, early_exit, &mut sc, &mut best) {
@@ -287,8 +332,8 @@ mod tests {
     use crate::symmetry::symmetry;
     use crate::testutil::*;
 
-    const OPT: PrepOptions = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3 };
-    const P: MatchParams = MatchParams { ltol: 0.2, stol: 0.3, angle_tol: 5.0 };
+    const OPT: PrepOptions = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3, disabled: Disabled::NONE };
+    const P: MatchParams = MatchParams { ltol: 0.2, stol: 0.3, angle_tol: 5.0, disabled: Disabled::NONE };
 
     /// Same structure, but with symmetry pruning disabled (identity only).
     fn without_symmetry(x: &Prepared) -> Prepared {

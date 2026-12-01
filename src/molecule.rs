@@ -13,8 +13,9 @@
 //!   centroid), sum_k (sigma_k(X_A) - sigma_k(X_B))^2 <= ||X_A - X_B R^T P||_F^2, because
 //!   singular values are invariant to rotation and row permutation.
 
-use crate::structure::Key;
+use crate::ablation::{Disabled, Technique};
 use crate::lap;
+use crate::structure::Key;
 use nalgebra::{Matrix3, Vector3};
 
 #[derive(Clone, Debug)]
@@ -29,6 +30,8 @@ pub struct MolParams {
     pub rmsd_tol: f64,
     /// Also try mirror images (treat enantiomers as the same).
     pub allow_reflection: bool,
+    /// Optimisations switched off (ablation builds only; always empty otherwise).
+    pub disabled: Disabled,
 }
 
 /// Molecule centred on its centroid, sites sorted by species.
@@ -254,14 +257,14 @@ pub fn match_mol(a: &PreparedMol, b: &PreparedMol, p: &MolParams, early_exit: bo
     }
     let nf = n as f64;
     let tol_ss = p.rmsd_tol * p.rmsd_tol * nf;
-    if early_exit && rmsd_lower_bound_sq(a, b) > tol_ss * (1.0 + 1e-12) {
+    if early_exit && !p.disabled.has(Technique::MolBounds) && rmsd_lower_bound_sq(a, b) > tol_ss * (1.0 + 1e-12) {
         return None;
     }
     let sets = anchor_sets(a, 3);
     // Exact windows: within tolerance, sum of squared deviations <= n*tol^2, so each
     // anchor deviates by <= sqrt(n)*tol and an anchor pair's distance changes by
     // <= d1 + d2 <= sqrt(2)*sqrt(n)*tol.
-    let delta0 = p.rmsd_tol * nf.sqrt();
+    let delta0 = if p.disabled.has(Technique::MolSeedWindow) { f64::INFINITY } else { p.rmsd_tol * nf.sqrt() };
     let mut best = f64::INFINITY;
     // `fit` uses the window (a true match keeps every atom within sqrt(n)*tol);
     // `get_rmsd` searches all seeds so it is not biased by the tolerance.
@@ -372,7 +375,7 @@ mod tests {
             pos: perm.iter().map(|&i| r * m.pos[i] + Vector3::new(3.0, -2.0, 1.0)).collect(),
             species: perm.iter().map(|&i| m.species[i]).collect(),
         };
-        let p = MolParams { rmsd_tol: 0.1, allow_reflection: false };
+        let p = MolParams { rmsd_tol: 0.1, allow_reflection: false, disabled: Disabled::NONE };
         let rmsd = match_mol(&prepare_mol(&m), &prepare_mol(&b), &p, false).unwrap();
         assert!(rmsd < 1e-8, "{rmsd}");
     }
@@ -389,7 +392,7 @@ mod tests {
             seed ^= seed << 17;
             (seed >> 11) as f64 / (1u64 << 53) as f64 - 0.5
         };
-        let p = MolParams { rmsd_tol: 0.1, allow_reflection: false };
+        let p = MolParams { rmsd_tol: 0.1, allow_reflection: false, disabled: Disabled::NONE };
         for trial in 0..200 {
             let scale = 0.05 + 1.5 * (trial as f64 / 200.0);
             let r = rot(Vector3::new(rnd(), rnd(), rnd()), 3.0 * rnd());
@@ -405,7 +408,7 @@ mod tests {
     }
 
     fn params(tol: f64) -> MolParams {
-        MolParams { rmsd_tol: tol, allow_reflection: false }
+        MolParams { rmsd_tol: tol, allow_reflection: false, disabled: Disabled::NONE }
     }
 
     fn rotated(m: &Molecule, r: &Matrix3<f64>, perm: &[usize]) -> Molecule {
@@ -480,7 +483,7 @@ mod tests {
         let (pa, pb) = (prepare_mol(&m), prepare_mol(&mirror));
         assert!(!fit_mol(&pa, &pb, &params(0.1)));
         assert!(match_mol(&pa, &pb, &params(0.1), false).unwrap() > 0.1);
-        let refl = MolParams { rmsd_tol: 0.1, allow_reflection: true };
+        let refl = MolParams { rmsd_tol: 0.1, allow_reflection: true, disabled: Disabled::NONE };
         assert!(fit_mol(&pa, &pb, &refl));
         assert!(match_mol(&pa, &pb, &refl, false).unwrap() < 1e-9);
     }

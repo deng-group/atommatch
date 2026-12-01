@@ -7,6 +7,7 @@
 //! `MAGIC`, u32 version, u8 kind (0 crystal, 1 molecule), the matcher's options and
 //! tolerances, u64 count, then `count` items.
 
+use crate::ablation::Disabled;
 use crate::lattice::MatchParams;
 use crate::molecule::{assemble_mol, MolParams, PreparedMol};
 use crate::structure::{assemble, PrepOptions, Prepared};
@@ -115,7 +116,7 @@ pub fn read_options(r: &mut Reader) -> Result<PrepOptions, FormatError> {
     let has = r.u8()? != 0;
     let symprec = r.f64()?;
     let stol = r.f64()?;
-    Ok(PrepOptions { primitive, scale, symprec: has.then_some(symprec), stol })
+    Ok(PrepOptions { primitive, scale, symprec: has.then_some(symprec), stol, disabled: Disabled::NONE })
 }
 
 pub fn write_prepared(w: &mut Writer, p: &Prepared) {
@@ -200,12 +201,12 @@ pub fn read_header(r: &mut Reader) -> Result<Header, FormatError> {
         KIND_CRYSTAL => {
             let opt = read_options(r)?;
             let (ltol, angle_tol) = (r.f64()?, r.f64()?);
-            Ok(Header::Crystal { opt, params: MatchParams { ltol, stol: opt.stol, angle_tol } })
+            Ok(Header::Crystal { opt, params: MatchParams { ltol, stol: opt.stol, angle_tol, disabled: Disabled::NONE } })
         }
         KIND_MOLECULE => {
             let rmsd_tol = r.f64()?;
             let allow_reflection = r.u8()? != 0;
-            Ok(Header::Molecule { params: MolParams { rmsd_tol, allow_reflection } })
+            Ok(Header::Molecule { params: MolParams { rmsd_tol, allow_reflection, disabled: Disabled::NONE } })
         }
         _ => err("unknown index kind"),
     }
@@ -259,8 +260,8 @@ mod tests {
     use crate::structure::prepare;
     use crate::testutil::*;
 
-    const OPT: PrepOptions = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3 };
-    const P: MatchParams = MatchParams { ltol: 0.2, stol: 0.3, angle_tol: 5.0 };
+    const OPT: PrepOptions = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3, disabled: Disabled::NONE };
+    const P: MatchParams = MatchParams { ltol: 0.2, stol: 0.3, angle_tol: 5.0, disabled: Disabled::NONE };
 
     fn roundtrip(p: &Prepared) -> Prepared {
         let mut w = Writer::default();
@@ -309,7 +310,7 @@ mod tests {
         assert_eq!(a.species, b.species);
         assert_eq!(a.radii, b.radii);
         assert_eq!(a.sing, b.sing);
-        let p = MolParams { rmsd_tol: 0.1, allow_reflection: false };
+        let p = MolParams { rmsd_tol: 0.1, allow_reflection: false, disabled: Disabled::NONE };
         assert_eq!(match_mol(&a, &a, &p, false), match_mol(&b, &a, &p, false));
     }
 
@@ -317,7 +318,7 @@ mod tests {
     fn index_files_roundtrip_and_reject_bad_input() {
         let items: Vec<Prepared> = vec![prepare(&rocksalt(), &OPT), prepare(&zincblende(), &OPT)];
         let opt = PrepOptions { symprec: Some(0.01), ..OPT };
-        let params = MatchParams { ltol: 0.25, stol: 0.3, angle_tol: 4.0 };
+        let params = MatchParams { ltol: 0.25, stol: 0.3, angle_tol: 4.0, disabled: Disabled::NONE };
         let bytes = write_crystal_index(&items.iter().cloned().map(std::sync::Arc::new).collect::<Vec<_>>(), &opt, &params);
         let mut r = Reader::new(&bytes);
         assert_eq!(read_header(&mut r).unwrap(), Header::Crystal { opt, params });
@@ -326,7 +327,7 @@ mod tests {
         assert_eq!(back[1].frac, items[1].frac);
 
         let mols = vec![std::sync::Arc::new(prepare_mol(&Molecule { pos: vec![Vector3::zeros()], species: vec![6] }))];
-        let mp = MolParams { rmsd_tol: 0.2, allow_reflection: true };
+        let mp = MolParams { rmsd_tol: 0.2, allow_reflection: true, disabled: Disabled::NONE };
         let mbytes = write_mol_index(&mols, &mp);
         let mut r = Reader::new(&mbytes);
         assert_eq!(read_header(&mut r).unwrap(), Header::Molecule { params: mp });

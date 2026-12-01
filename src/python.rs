@@ -1,3 +1,4 @@
+use crate::ablation::{self, Disabled};
 use crate::batch::{self, Index};
 use crate::matcher::{match_prepared, MatchParams};
 use crate::molecule::{fit_mol, match_mol, prepare_mol, MolParams, Molecule, PreparedMol};
@@ -142,6 +143,20 @@ impl CoreMatcher {
     }
 }
 
+fn disabled_from(names: &[String]) -> PyResult<Disabled> {
+    Disabled::from_names(names).map_err(PyValueError::new_err)
+}
+
+/// Names of the ablation switches; empty unless built with the `ablation` feature.
+#[pyfunction]
+fn _ablation_switches() -> Vec<&'static str> {
+    if cfg!(feature = "ablation") {
+        ablation::NAMES.iter().map(|n| n.0).collect()
+    } else {
+        Vec::new()
+    }
+}
+
 /// All pairs (i, j) of `a` x `b` evaluated in parallel, row-major.
 fn pairwise<T: Sync, R: Send, F: Fn(&T, &T) -> R + Sync>(a: &[T], b: &[T], f: F) -> Vec<R> {
     let m = b.len();
@@ -151,12 +166,21 @@ fn pairwise<T: Sync, R: Send, F: Fn(&T, &T) -> R + Sync>(a: &[T], b: &[T], f: F)
 #[pymethods]
 impl CoreMatcher {
     #[new]
-    #[pyo3(signature = (ltol=0.2, stol=0.3, angle_tol=5.0, primitive_cell=true, scale=true, symprec=None))]
-    fn new(ltol: f64, stol: f64, angle_tol: f64, primitive_cell: bool, scale: bool, symprec: Option<f64>) -> Self {
-        Self {
-            params: MatchParams { ltol, stol, angle_tol },
-            prep: PrepOptions { primitive: primitive_cell, scale, symprec, stol },
-        }
+    #[pyo3(signature = (ltol=0.2, stol=0.3, angle_tol=5.0, primitive_cell=true, scale=true, symprec=None, disable=Vec::new()))]
+    fn new(
+        ltol: f64,
+        stol: f64,
+        angle_tol: f64,
+        primitive_cell: bool,
+        scale: bool,
+        symprec: Option<f64>,
+        disable: Vec<String>,
+    ) -> PyResult<Self> {
+        let disabled = disabled_from(&disable)?;
+        Ok(Self {
+            params: MatchParams { ltol, stol, angle_tol, disabled },
+            prep: PrepOptions { primitive: primitive_cell, scale, symprec, stol, disabled },
+        })
     }
 
     /// Prepare structures once for repeated comparisons.
@@ -390,9 +414,9 @@ pub struct CoreMolMatcher {
 #[pymethods]
 impl CoreMolMatcher {
     #[new]
-    #[pyo3(signature = (rmsd_tol=0.1, allow_reflection=false))]
-    fn new(rmsd_tol: f64, allow_reflection: bool) -> Self {
-        Self { params: MolParams { rmsd_tol, allow_reflection } }
+    #[pyo3(signature = (rmsd_tol=0.1, allow_reflection=false, disable=Vec::new()))]
+    fn new(rmsd_tol: f64, allow_reflection: bool, disable: Vec<String>) -> PyResult<Self> {
+        Ok(Self { params: MolParams { rmsd_tol, allow_reflection, disabled: disabled_from(&disable)? } })
     }
 
     fn prepare(&self, py: Python<'_>, mols: Vec<MIn>) -> PyResult<Vec<PyPreparedMol>> {
@@ -503,5 +527,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_load_prepared_structure, m)?)?;
     m.add_function(wrap_pyfunction!(_load_prepared_molecule, m)?)?;
     m.add_function(wrap_pyfunction!(_index_header, m)?)?;
+    m.add_function(wrap_pyfunction!(_ablation_switches, m)?)?;
     Ok(())
 }

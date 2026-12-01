@@ -1,6 +1,7 @@
 //! Lattice search: tolerances, the successive-minima pre-check, and the candidate
 //! bases of one lattice that match another.
 
+use crate::ablation::{Disabled, Technique};
 use crate::structure::Prepared;
 use nalgebra::{Matrix3, Vector3};
 
@@ -12,11 +13,13 @@ pub struct MatchParams {
     pub stol: f64,
     /// Lattice-angle tolerance in degrees.
     pub angle_tol: f64,
+    /// Optimisations switched off (ablation builds only; always empty otherwise).
+    pub disabled: Disabled,
 }
 
 impl Default for MatchParams {
     fn default() -> Self {
-        Self { ltol: 0.2, stol: 0.3, angle_tol: 5.0 }
+        Self { ltol: 0.2, stol: 0.3, angle_tol: 5.0, disabled: Disabled::NONE }
     }
 }
 
@@ -53,7 +56,7 @@ pub fn candidate_lattices(a: &Prepared, b: &Prepared, p: &MatchParams) -> Vec<Ma
     // B's lattice vectors up to lmax: from the per-structure cache when it reaches far
     // enough, otherwise enumerated now.
     let enumerated;
-    let points: &[([i8; 3], f64)] = if lmax <= b.points_radius {
+    let points: &[([i8; 3], f64)] = if lmax <= b.points_radius && !p.disabled.has(Technique::LatticeCache) {
         let end = b.points.partition_point(|q| q.1 <= lmax);
         &b.points[..end]
     } else {
@@ -112,8 +115,8 @@ mod tests {
     use crate::structure::{prepare, PrepOptions, Xtal};
     use crate::testutil::*;
 
-    const OPT: PrepOptions = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3 };
-    const P: MatchParams = MatchParams { ltol: 0.2, stol: 0.3, angle_tol: 5.0 };
+    const OPT: PrepOptions = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3, disabled: Disabled::NONE };
+    const P: MatchParams = MatchParams { ltol: 0.2, stol: 0.3, angle_tol: 5.0, disabled: Disabled::NONE };
 
     fn single_atom(rows: [[f64; 3]; 3]) -> Prepared {
         prepare(&Xtal::from_rows(rows, vec![[0.0; 3]], vec![1]), &PrepOptions { primitive: false, ..OPT })
@@ -122,14 +125,14 @@ mod tests {
     #[test]
     fn cubic_lattice_has_48_candidates() {
         let c = single_atom([[3.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 3.0]]);
-        let p = MatchParams { ltol: 0.05, stol: 0.3, angle_tol: 1.0 };
+        let p = MatchParams { ltol: 0.05, stol: 0.3, angle_tol: 1.0, disabled: Disabled::NONE };
         assert_eq!(candidate_lattices(&c, &c, &p).len(), 48);
     }
 
     #[test]
     fn orthorhombic_lattice_has_8_candidates() {
         let o = single_atom([[3.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 5.0]]);
-        let p = MatchParams { ltol: 0.05, stol: 0.3, angle_tol: 1.0 };
+        let p = MatchParams { ltol: 0.05, stol: 0.3, angle_tol: 1.0, disabled: Disabled::NONE };
         assert_eq!(candidate_lattices(&o, &o, &p).len(), 8);
     }
 
@@ -190,7 +193,7 @@ mod tests {
     fn lattice_bounds_hold_under_large_strain() {
         // strains up to +-25 % per component, ltol 0.3: both sides of the minima condition
         // must hold whenever a candidate lattice exists
-        let p = MatchParams { ltol: 0.3, stol: 0.3, angle_tol: 10.0 };
+        let p = MatchParams { ltol: 0.3, stol: 0.3, angle_tol: 10.0, disabled: Disabled::NONE };
         let mut rng = Rng(34);
         let mut with_candidates = 0;
         for trial in 0..400 {

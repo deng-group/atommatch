@@ -24,3 +24,8 @@ jobs:
         run: ../.venv/bin/python -m pytest -q
       - name: Docs (strict)
         run: .venv/bin/zensical build --clean --strict
+      - name: Ablation switches keep results
+        run: |
+          cargo test --release --no-default-features --features ablation
+          .venv/bin/maturin develop --release --features ablation
+          cd tests && ../.venv/bin/python -m pytest -q test_ablation.py

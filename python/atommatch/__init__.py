@@ -138,10 +138,11 @@ class Matcher:
     """
 
     def __init__(self, ltol: float = 0.2, stol: float = 0.3, angle_tol: float = 5.0,
-                 primitive_cell: bool = True, scale: bool = True, symprec: Optional[float] = None):
+                 primitive_cell: bool = True, scale: bool = True, symprec: Optional[float] = None,
+                 *, _disable: Sequence[str] = ()):
         self.ltol, self.stol, self.angle_tol = ltol, stol, angle_tol
         self.primitive_cell, self.scale, self.symprec = primitive_cell, scale, symprec
-        self._core = CoreMatcher(ltol, stol, angle_tol, primitive_cell, scale, symprec)
+        self._core = CoreMatcher(ltol, stol, angle_tol, primitive_cell, scale, symprec, list(_disable))
 
     def prepare(self, structures: Sequence[Any]) -> List[PreparedStructure]:
         """Prepare structures once for repeated comparisons.
@@ -232,9 +233,9 @@ class MoleculeMatcher:
     False
     """
 
-    def __init__(self, rmsd_tol: float = 0.1, allow_reflection: bool = False):
+    def __init__(self, rmsd_tol: float = 0.1, allow_reflection: bool = False, *, _disable: Sequence[str] = ()):
         self.rmsd_tol, self.allow_reflection = rmsd_tol, allow_reflection
-        self._core = CoreMolMatcher(rmsd_tol, allow_reflection)
+        self._core = CoreMolMatcher(rmsd_tol, allow_reflection, list(_disable))
 
     def prepare(self, molecules: Sequence[Any]) -> List[PreparedMolecule]:
         """Prepare molecules once (centring, sorting, lower-bound invariants).
