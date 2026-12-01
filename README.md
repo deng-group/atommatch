@@ -39,7 +39,7 @@ On 1,820 test pairs (copies with noise up to 0.8 Å, five other compositions, su
 pip install atommatch
 ```
 
-Prebuilt wheels cover CPython 3.9 or later on Linux (x86_64 and aarch64, glibc and musl), macOS (Intel and Apple silicon) and Windows (x64), so no Rust toolchain is needed. On other platforms pip builds from the source distribution, which needs a Rust toolchain ([rustup](https://rustup.rs/)).
+Prebuilt wheels cover CPython 3.9 or later on Linux (x86_64 and aarch64, glibc and musl) and Windows (x64), so no Rust toolchain is needed. On macOS and other platforms, pip builds from the source distribution, which needs a Rust toolchain ([rustup](https://rustup.rs/)).
 
 From a clone, for development:
 

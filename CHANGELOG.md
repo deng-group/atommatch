@@ -13,4 +13,4 @@ First release.
   `query_first`, `save` and `load`.
 - `PreparedStructure` / `PreparedMolecule`: prepare once and reuse; picklable.
 - Inputs: pymatgen `Structure` / `Molecule`, ASE `Atoms`, or raw arrays.
-- abi3 wheels for CPython ≥ 3.9 on Linux, macOS and Windows.
+- abi3 wheels for CPython ≥ 3.9 on Linux and Windows; macOS installs build from the sdist.
