@@ -91,8 +91,14 @@ integer determinant first, so the inner loop has no `acos` calls.
 
 ## 4. Batch
 
-- `group`: composition buckets in parallel; within a bucket, greedy assignment to
-  the first matching representative (`position_first`, so results are deterministic).
+- `group`: greedy assignment of each structure to the first earlier representative it
+  matches. Composition buckets run in parallel. Within a large bucket, structures are
+  taken in rounds of 256: in parallel, each one scans the representatives from earlier
+  rounds; those without a match are then grouped among themselves (again in parallel,
+  each finding its first matching earlier structure, then resolved in order). The labels
+  are exactly those of a sequential pass, and each parallel task is a whole scan, not a
+  single comparison, which is often well under a microsecond. Small inputs (under 64
+  structures) are grouped sequentially.
 - `Index`: composition-keyed map of prepared structures; queries scan their bucket
   in parallel.
 - **Saving.** `Index.save` writes each prepared cell (reduced lattice, sorted

@@ -46,6 +46,80 @@ fn buckets<T: Keyed>(items: &[T]) -> HashMap<Key, Vec<usize>> {
     map
 }
 
+/// Items of one composition handled per round of `group_bucket`.
+const ROUND: usize = 256;
+
+/// Buckets with fewer items are grouped in a plain sequential pass: their total work is
+/// below the cost of waking the thread pool for each parallel step. (Rounds also compare
+/// some items with non-representatives, so they only pay off with several threads.)
+const SMALL_BUCKET: usize = 64;
+
+/// Greedy grouping of one composition's `members` (ascending): (item, representative).
+///
+/// Items are taken in rounds. In parallel, each item of a round scans the
+/// representatives founded in earlier rounds, in order; the items without a hit are then
+/// grouped among themselves (`group_among`). Earlier-round representatives precede the
+/// others, so every item joins the first representative it matches, exactly as in a
+/// sequential pass. One task per item keeps the parallel tasks large even when a single
+/// comparison takes well under a microsecond.
+fn group_bucket<T, F>(items: &[T], members: &[usize], matches: &F) -> Vec<(usize, usize)>
+where
+    T: Sync,
+    F: Fn(&T, &T) -> bool + Sync,
+{
+    let mut out = Vec::with_capacity(members.len());
+    let mut reps: Vec<usize> = Vec::new();
+    let first_match = |reps: &[usize], i: usize| reps.iter().copied().find(|&r| matches(&items[r], &items[i]));
+    if members.len() < SMALL_BUCKET || rayon::current_num_threads() == 1 {
+        for &i in members {
+            let r = first_match(&reps, i).unwrap_or(i);
+            if r == i {
+                reps.push(i);
+            }
+            out.push((i, r));
+        }
+        return out;
+    }
+    for round in members.chunks(ROUND) {
+        let known = reps.len();
+        let hits: Vec<Option<usize>> = if known == 0 {
+            vec![None; round.len()]
+        } else {
+            round.par_iter().map(|&i| first_match(&reps[..known], i)).collect()
+        };
+        let missed: Vec<usize> = round.iter().zip(&hits).filter(|(_, h)| h.is_none()).map(|(&i, _)| i).collect();
+        let mut founders = group_among(items, &missed, matches).into_iter();
+        for (&i, hit) in round.iter().zip(hits) {
+            let r = hit.unwrap_or_else(|| founders.next().unwrap());
+            if r == i {
+                reps.push(i);
+            }
+            out.push((i, r));
+        }
+    }
+    out
+}
+
+/// Greedy grouping of `missed` (ascending) among themselves: each item's representative.
+/// In parallel, each item finds the first earlier item it matches; then, in order, that
+/// item is its representative if it founded a group, otherwise the scan continues from
+/// there. The result is that of a sequential pass.
+fn group_among<T, F>(items: &[T], missed: &[usize], matches: &F) -> Vec<usize>
+where
+    T: Sync,
+    F: Fn(&T, &T) -> bool + Sync,
+{
+    let m = |a: usize, b: usize| matches(&items[missed[a]], &items[missed[b]]);
+    let first: Vec<Option<usize>> = (0..missed.len()).into_par_iter().map(|b| (0..b).find(|&a| m(a, b))).collect();
+    // rep[b]: position in `missed` of b's representative
+    let mut rep: Vec<usize> = Vec::with_capacity(missed.len());
+    for (b, f) in first.into_iter().enumerate() {
+        let r = f.and_then(|a| if rep[a] == a { Some(a) } else { (a + 1..b).find(|&c| rep[c] == c && m(c, b)) });
+        rep.push(r.unwrap_or(b));
+    }
+    rep.into_iter().map(|p| missed[p]).collect()
+}
+
 /// Greedy grouping: each item joins the first earlier representative it matches
 /// (`matches(rep, item)`). Returns, for each item, the index of its group's representative.
 pub fn group<T, F>(items: &[T], matches: F) -> Vec<usize>
@@ -54,23 +128,12 @@ where
     F: Fn(&T, &T) -> bool + Sync,
 {
     let bucket_list: Vec<Vec<usize>> = buckets(items).into_values().collect();
-    let results: Vec<Vec<(usize, usize)>> = bucket_list
-        .par_iter()
-        .map(|members| {
-            let mut out = Vec::with_capacity(members.len());
-            let mut reps: Vec<usize> = Vec::new();
-            for &i in members {
-                match first_hit(&reps, |r| matches(&items[r], &items[i])) {
-                    Some(r) => out.push((i, r)),
-                    None => {
-                        reps.push(i);
-                        out.push((i, i));
-                    }
-                }
-            }
-            out
-        })
-        .collect();
+    let per_bucket = |members: &Vec<usize>| group_bucket(items, members, &matches);
+    let results: Vec<Vec<(usize, usize)>> = if items.len() < SMALL_BUCKET {
+        bucket_list.iter().map(per_bucket).collect()
+    } else {
+        bucket_list.par_iter().map(per_bucket).collect()
+    };
     let mut labels = vec![0usize; items.len()];
     for (i, r) in results.into_iter().flatten() {
         labels[i] = r;
@@ -159,10 +222,41 @@ mod tests {
         assert_eq!(labels, vec![0, 1, 0, 1]);
     }
 
+    /// The greedy rule, one item at a time.
+    fn sequential_greedy(items: &[Item]) -> Vec<usize> {
+        let mut reps: Vec<usize> = Vec::new();
+        let mut labels = Vec::new();
+        for (i, q) in items.iter().enumerate() {
+            match reps.iter().copied().find(|&r| items[r].key == q.key && close(&items[r], q)) {
+                Some(r) => labels.push(r),
+                None => {
+                    reps.push(i);
+                    labels.push(i);
+                }
+            }
+        }
+        labels
+    }
+
+    #[test]
+    fn rounds_give_the_sequential_greedy_result() {
+        // random values over several rounds: items often match representatives from both
+        // earlier rounds and their own round, and must pick the earliest
+        let mut s = 9u64;
+        for (n, spread) in [(3 * ROUND + 17, 40.0), (2 * ROUND, 300.0), (ROUND - 1, 5.0), (SMALL_BUCKET - 1, 5.0)] {
+            let items: Vec<Item> = (0..n)
+                .map(|_| {
+                    s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    item(1 + (s >> 62) as i32, spread * ((s >> 11) as f64 / (1u64 << 53) as f64))
+                })
+                .collect();
+            assert_eq!(group(&items, close), sequential_greedy(&items), "n {n}");
+        }
+    }
+
     #[test]
     fn group_is_deterministic_with_many_representatives() {
-        // > 4 representatives switches to the parallel search; result must equal the
-        // sequential greedy rule.
+        // the result must equal the sequential greedy rule
         let items: Vec<Item> = (0..200).map(|i| item(1, (i % 40) as f64 * 3.0 + (i / 40) as f64 * 0.1)).collect();
         let labels = group(&items, close);
         for (i, &l) in labels.iter().enumerate() {
