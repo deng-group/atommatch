@@ -25,8 +25,8 @@ jobs:
           - { os: linux, runner: ubuntu-24.04-arm, target: aarch64, manylinux: auto, smoke: true }
           - { os: linux, runner: ubuntu-latest, target: x86_64, manylinux: musllinux_1_2 }
           - { os: linux, runner: ubuntu-24.04-arm, target: aarch64, manylinux: musllinux_1_2 }
-          - { os: macos, runner: macos-latest, target: aarch64, smoke: true }
-          - { os: macos, runner: macos-latest, target: x86_64 }
+          # one universal2 wheel (arm64 + x86_64): a single job on the scarce macOS runners
+          - { os: macos, runner: macos-latest, target: universal2-apple-darwin, smoke: true }
           - { os: windows, runner: windows-latest, target: x64, smoke: true }
     steps:
       - uses: actions/checkout@v7
