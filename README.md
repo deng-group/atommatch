@@ -10,8 +10,8 @@
 
 atommatch tells you whether two structures are the same, for both crystals and molecules.
 
-- **Crystals** count as the same when they differ only by choice of unit cell, supercell, rotation, origin, atom order, or small distortions. It follows the approach of pymatgen's `StructureMatcher` and is 40–270× faster on the cases it covers.
-- **Molecules** count as the same when, after the best rotation, translation and ordering of atoms of each element, their RMSD is within a tolerance. It de-duplicates conformer ensembles 25–750× faster than RDKit, with the same groupings in our tests.
+- **Crystals** count as the same when they differ only by choice of unit cell, supercell, rotation, origin, atom order, or small distortions. It follows the approach of pymatgen's `StructureMatcher` and is 60–290× faster on the cases it covers.
+- **Molecules** count as the same when, after the best rotation, translation and ordering of atoms of each element, their RMSD is within a tolerance. It de-duplicates conformer ensembles 75–2,000× faster than RDKit, with the same groupings in our tests.
 
 The matching runs in Rust. Each structure is prepared once (primitive cell, reduced lattice, cached lattice vectors), and batch work runs in parallel on all cores.
 
@@ -24,12 +24,12 @@ Typical uses:
 
 | Task (one thread) | pymatgen | atommatch | Speedup |
 | --- | ---: | ---: | ---: |
-| `fit`, spinel conventional cell (56 atoms) | 6.3 ms | 0.12 ms | 52× |
-| `fit`, spinel 2×2×2 supercell (448 atoms) | 280 ms | 1.0 ms | 274× |
-| `fit`, random 24-atom Li₂O | 3.5 ms | 0.05 ms | 65× |
-| group 100 structures | 363 ms | 2.1 ms | 173× |
+| `fit`, spinel conventional cell (56 atoms) | 6.0 ms | 0.09 ms | 65× |
+| `fit`, spinel 2×2×2 supercell (448 atoms) | 263 ms | 0.92 ms | 287× |
+| `fit`, random 24-atom Li₂O | 3.3 ms | 0.05 ms | 69× |
+| group 100 structures | 311 ms | 2.0 ms | 158× |
 
-Intel i9-13900KF, pymatgen 2026.10.24. pymatgen is timed on structures it has not seen before; it caches primitive cells, and on repeated structures it is 9–28× slower than atommatch rather than 40–270×. Medians after warm-up; the method and raw results are in [benchmarks](https://deng-group.github.io/atommatch/benchmarks/).
+Intel i9-13900KF, pymatgen 2026.10.24. pymatgen is timed on structures it has not seen before; it caches primitive cells, and on repeated structures it is 10–29× slower than atommatch rather than 60–290×. Medians after warm-up; the method and raw results are in [benchmarks](https://deng-group.github.io/atommatch/benchmarks/).
 
 On 1,820 test pairs (copies with noise up to 0.8 Å, five other compositions, supercells, unrelated structures and pairs at the `stol` threshold), atommatch and pymatgen gave the same verdict on every pair; for supercells, pymatgen was also run with `attempt_supercell=True`. Without lattice strain the RMS displacements agree to about 10⁻¹⁴. With strain they differ slightly (about 10⁻⁴ relative at 2 % strain), because pymatgen averages the two lattices and atommatch averages their metric tensors.
 
@@ -85,11 +85,11 @@ labels = mm.group_labels(conformers)           # de-duplicate an ensemble
 
 | 300 conformers, 0.25 Å, all atoms | atommatch | RDKit `GetBestRMS` | Speedup |
 | --- | ---: | ---: | ---: |
-| octanol (27 atoms) | 32 ms | 24.0 s | 757× |
-| ibuprofen (33 atoms) | 65 ms | 7.8 s | 120× |
-| cholesterol (74 atoms) | 0.75 s | ~1.8 s *per pair* | — |
+| octanol (27 atoms) | 10.5 ms | 22.9 s | 2,179× |
+| ibuprofen (33 atoms) | 24 ms | 7.4 s | 308× |
+| cholesterol (74 atoms) | 0.27 s | ~1.7 s *per pair* | — |
 
-Unlike RDKit, atommatch needs no bonds: any two atoms of the same element may swap. See [Molecules](https://deng-group.github.io/atommatch/molecules/) for what that means and for accuracy tests.
+atommatch uses all cores here (32 threads); the RDKit loop is single-threaded. Unlike RDKit, atommatch needs no bonds: any two atoms of the same element may swap. See [Molecules](https://deng-group.github.io/atommatch/molecules/) for what that means and for accuracy tests.
 
 ### Many comparisons: prepare once
 

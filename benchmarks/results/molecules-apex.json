@@ -6,10 +6,13 @@
   "os": "Linux 5.14.0-687.39.1.el9_8.x86_64",
   "python": "3.12.13",
   "numpy": "2.5.5",
-  "atommatch": "dev",
-  "atommatch_git": "f82780d-dirty",
+  "atommatch": "0.1.0",
+  "atommatch_git": "v0.1.0-5-ge9dd285",
   "pymatgen": "2026.10.24",
-  "rdkit": "2026.9.3"
+  "rdkit": "2026.9.3",
+  "load_at_start": 0.75,
+  "command": "python benchmarks/bench_mol.py",
+  "note": "source at e9dd285 unmodified; 'dirty' was only benchmarks/results written earlier in the same run"
  },
  "results": {
   "pairwise": [
@@ -17,19 +20,19 @@
     "molecule": "ethanol",
     "atoms": 9,
     "atommatch": {
-     "time": 1.609788682216253e-05,
+     "time": 1.7351294691498214e-05,
      "rmsd": 0.411298824887648
     },
     "pmg_hungarian": {
-     "time": 0.0003880150616168976,
+     "time": 0.00026180602710794757,
      "rmsd": 0.4630620809200147
     },
     "pmg_bruteforce": {
-     "time": 0.020585136488080025,
+     "time": 0.019507834687829018,
      "rmsd": 0.4112988248876481
     },
     "rdkit": {
-     "time": 1.144122950819008e-05,
+     "time": 1.253177801137248e-05,
      "rmsd": 0.4112988248876469
     }
    },
@@ -37,31 +40,31 @@
     "molecule": "caffeine",
     "atoms": 24,
     "atommatch": {
-     "time": 5.205511218971676e-05,
+     "time": 4.924794953906226e-05,
      "rmsd": 9.955627178537065e-05
     },
     "pmg_hungarian": {
-     "time": 0.0004085445612230722,
+     "time": 0.00037563297075110595,
      "rmsd": 0.00010147448784528116
     },
     "rdkit": {
-     "time": 0.00019668958306607632,
-     "rmsd": 9.955629241865665e-05
+     "time": 0.00018487730177870967,
+     "rmsd": 9.955630431381459e-05
     }
    },
    {
     "molecule": "octanol",
     "atoms": 27,
     "atommatch": {
-     "time": 0.00031317669008649996,
+     "time": 0.00029313241970454546,
      "rmsd": 0.7640653793007803
     },
     "pmg_hungarian": {
-     "time": 0.0004272879159543663,
+     "time": 0.00040045202310596195,
      "rmsd": 0.8531434190558821
     },
     "rdkit": {
-     "time": 0.0007021150714348233,
+     "time": 0.0006679615842691367,
      "rmsd": 1.2164085630071597
     }
    },
@@ -69,15 +72,15 @@
     "molecule": "ibuprofen",
     "atoms": 33,
     "atommatch": {
-     "time": 0.006777044917855944,
+     "time": 0.006332132699234145,
      "rmsd": 1.176351336874322
     },
     "pmg_hungarian": {
-     "time": 0.00047589207275046245,
+     "time": 0.00044518783688545226,
      "rmsd": 1.571518753633939
     },
     "rdkit": {
-     "time": 0.0017291726544499397,
+     "time": 0.0016420053850327218,
      "rmsd": 1.8123040014600849
     }
    },
@@ -85,15 +88,15 @@
     "molecule": "cholesterol",
     "atoms": 74,
     "atommatch": {
-     "time": 0.0318202693015337,
+     "time": 0.02957502193748951,
      "rmsd": 1.4156226631817812
     },
     "pmg_hungarian": {
-     "time": 0.0008805104914833518,
+     "time": 0.0008327701204531902,
      "rmsd": 1.8748404393139408
     },
     "rdkit": {
-     "time": 1.7564148027449846,
+     "time": 1.6736444532871246,
      "rmsd": 2.6622576568691594
     }
    }
@@ -102,9 +105,9 @@
    {
     "molecule": "caffeine",
     "conformers": 300,
-    "atommatch": 0.0026880046352744102,
+    "atommatch": 0.0009022350888699294,
     "am_unique": 1,
-    "rdkit": 0.07167094014585018,
+    "rdkit": 0.06875951774418354,
     "rdkit_unique": 1,
     "same_grouping": 1.0,
     "pairs": 2000,
@@ -118,9 +121,9 @@
    {
     "molecule": "octanol",
     "conformers": 300,
-    "atommatch": 0.031684210523962975,
+    "atommatch": 0.010528661621113619,
     "am_unique": 231,
-    "rdkit": 23.974844731390476,
+    "rdkit": 22.93918263539672,
     "rdkit_unique": 231,
     "same_grouping": 1.0,
     "pairs": 2125,
@@ -134,9 +137,9 @@
    {
     "molecule": "ibuprofen",
     "conformers": 300,
-    "atommatch": 0.06532810255885124,
+    "atommatch": 0.024171486496925354,
     "am_unique": 36,
-    "rdkit": 7.820877617225051,
+    "rdkit": 7.440903754904866,
     "rdkit_unique": 36,
     "same_grouping": 1.0,
     "pairs": 3000,
@@ -150,7 +153,7 @@
    {
     "molecule": "cholesterol",
     "conformers": 300,
-    "atommatch": 0.7465010676532984,
+    "atommatch": 0.2668923120945692,
     "am_unique": 300,
     "pairs": 12,
     "verdict_agree": 1.0,

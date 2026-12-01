@@ -1,0 +1,95 @@
+{
+ "environment": {
+  "cpu": "13th Gen Intel(R) Core(TM) i9-13900KF",
+  "logical_cpus": 32,
+  "rayon_threads": "1",
+  "os": "Linux 5.14.0-687.39.1.el9_8.x86_64",
+  "python": "3.12.13",
+  "numpy": "2.5.5",
+  "atommatch": "0.1.0",
+  "atommatch_git": "v0.1.0-5-ge9dd285",
+  "pymatgen": "2026.10.24",
+  "rdkit": "2026.9.3",
+  "load_at_start": 0.71,
+  "command": "python benchmarks/ablation.py (build: maturin develop --release --features ablation)",
+  "note": "source at e9dd285 unmodified; 'dirty' was only benchmarks/results written earlier in the same run"
+ },
+ "results": {
+  "crystals": {
+   "prepare noisy supercells (primitive cell + reduction)": {
+    "all on": 0.007736460119485855,
+    "no own_primitive": 0.03251754306256771,
+    "no lattice_cache": 0.00752687423179547,
+    "no screen": 0.007539860904216766,
+    "no greedy_assignment": 0.0075453513612349825,
+    "no exact_rounding": 0.007541856728494167,
+    "no symmetry": 0.007538692715267341,
+    "plain (all off)": 0.03246412239968777
+   },
+   "fit, matching copies (prepared)": {
+    "all on": 0.0005903095503648122,
+    "no own_primitive": 0.0005958964924017589,
+    "no lattice_cache": 0.0006581310830686403,
+    "no screen": 0.0019901256697873273,
+    "no greedy_assignment": 0.0006809563779119236,
+    "no exact_rounding": 0.0008819452300667763,
+    "no symmetry": 0.0005901226630577674,
+    "plain (all off)": 0.002223767712712288
+   },
+   "fit, unrelated same composition (prepared)": {
+    "all on": 0.00017922641911908337,
+    "no own_primitive": 0.00018073011251444317,
+    "no lattice_cache": 0.00024149000224932819,
+    "no screen": 0.004147820513356815,
+    "no greedy_assignment": 0.0001808348224385754,
+    "no exact_rounding": 0.00028654902416747063,
+    "no symmetry": 0.0001806526379001261,
+    "plain (all off)": 0.004302838309244676
+   },
+   "get_rms_dist, symmetric structures (prepared)": {
+    "all on": 0.0015025588550737926,
+    "no own_primitive": 0.0015004521147126244,
+    "no lattice_cache": 0.001532760936589468,
+    "no screen": 0.008110367134213448,
+    "no greedy_assignment": 0.0019159152482946713,
+    "no exact_rounding": 0.0034761356020515614,
+    "no symmetry": 0.0036679047804612378,
+    "plain (all off)": 0.03557729721069336
+   },
+   "group 1000 unrelated Li2O (prepared)": {
+    "all on": 0.3249461390078068,
+    "no own_primitive": 0.3218291476368904,
+    "no lattice_cache": 0.4481327272951603,
+    "no screen": 8.183709053322673,
+    "no greedy_assignment": 0.3214170504361391,
+    "no exact_rounding": 0.5353635456413031,
+    "no symmetry": 0.3165666963905096,
+    "plain (all off)": 8.440812714397907
+   }
+  },
+  "molecules": {
+   "de-duplicate 200 octanol conformers at 0.25 \u00c5": {
+    "all on": 0.041196903213858604,
+    "no mol_bounds": 0.38419991731643677,
+    "no mol_seed_window": 0.23189439438283443,
+    "plain (all off)": 2.260525533929467
+   },
+   "de-duplicate 200 ibuprofen conformers at 0.25 \u00c5": {
+    "all on": 0.09687416441738605,
+    "no mol_bounds": 0.1318275909870863,
+    "no mol_seed_window": 0.3300775159150362,
+    "plain (all off)": 0.38870815746486187
+   }
+  },
+  "threads": {
+   "1": {
+    "unrelated": 1.2360667940229177,
+    "snapshots": 0.07162172347307205
+   },
+   "32": {
+    "unrelated": 0.0792546272277832,
+    "snapshots": 0.00474225998752647
+   }
+  }
+ }
+}

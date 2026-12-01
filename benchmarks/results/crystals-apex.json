@@ -6,19 +6,21 @@
   "os": "Linux 5.14.0-687.39.1.el9_8.x86_64",
   "python": "3.12.13",
   "numpy": "2.5.5",
-  "atommatch": "dev",
-  "atommatch_git": "f82780d-dirty",
-  "pymatgen": "2026.10.24"
+  "atommatch": "0.1.0",
+  "atommatch_git": "v0.1.0-5-ge9dd285",
+  "pymatgen": "2026.10.24",
+  "load_at_start": 0.31,
+  "command": "python benchmarks/bench.py"
  },
  "results": {
   "pairwise": [
    {
     "case": "rocksalt, conventional (8 atoms)",
     "atoms": 8,
-    "pymatgen": 0.0037899482995271683,
-    "pymatgen_supercell": 0.0036974549293518066,
-    "pymatgen_cached": 0.0005503259599208832,
-    "atommatch": 3.6271325214370366e-05,
+    "pymatgen": 0.0035648345947265625,
+    "pymatgen_supercell": 0.00350402295589447,
+    "pymatgen_cached": 0.0005147109429041544,
+    "atommatch": 2.7421793692503912e-05,
     "verdicts": [
      "True",
      "True",
@@ -28,10 +30,10 @@
    {
     "case": "corundum, conventional (30 atoms)",
     "atoms": 30,
-    "pymatgen": 0.003607437014579773,
-    "pymatgen_supercell": 0.004666516557335854,
-    "pymatgen_cached": 0.0006890451507781868,
-    "atommatch": 6.994316068092263e-05,
+    "pymatgen": 0.003435906022787094,
+    "pymatgen_supercell": 0.004482880234718323,
+    "pymatgen_cached": 0.0006460198718640539,
+    "atommatch": 5.8769680626556545e-05,
     "verdicts": [
      false,
      "True",
@@ -41,10 +43,10 @@
    {
     "case": "spinel, primitive (14 atoms)",
     "atoms": 14,
-    "pymatgen": 0.0023340340703725815,
-    "pymatgen_supercell": 0.002351868897676468,
-    "pymatgen_cached": 0.0008921990240061725,
-    "atommatch": 5.7788918147215974e-05,
+    "pymatgen": 0.0021658483892679214,
+    "pymatgen_supercell": 0.0022046174854040146,
+    "pymatgen_cached": 0.0008355014468148603,
+    "atommatch": 3.22228986686388e-05,
     "verdicts": [
      "True",
      "True",
@@ -54,10 +56,10 @@
    {
     "case": "spinel, conventional (56 atoms)",
     "atoms": 56,
-    "pymatgen": 0.006319722160696983,
-    "pymatgen_supercell": 0.006704529747366905,
-    "pymatgen_cached": 0.001389807036944798,
-    "atommatch": 0.00012150393885295123,
+    "pymatgen": 0.005965668708086014,
+    "pymatgen_supercell": 0.006765665486454964,
+    "pymatgen_cached": 0.001310477654139201,
+    "atommatch": 9.1809151663306e-05,
     "verdicts": [
      "True",
      "True",
@@ -67,10 +69,10 @@
    {
     "case": "spinel 2x2x2 (448 atoms)",
     "atoms": 448,
-    "pymatgen": 0.28017808869481087,
-    "pymatgen_supercell": 0.3347297366708517,
-    "pymatgen_cached": 0.009384557604789734,
-    "atommatch": 0.0010236290738333104,
+    "pymatgen": 0.2632458508014679,
+    "pymatgen_supercell": 0.2710444647818804,
+    "pymatgen_cached": 0.00871339589357376,
+    "atommatch": 0.0009158691581414671,
     "verdicts": [
      false,
      "True",
@@ -80,10 +82,10 @@
    {
     "case": "random Li2O (12 atoms)",
     "atoms": 12,
-    "pymatgen": 0.002564573660492897,
-    "pymatgen_supercell": 0.002489611506462097,
-    "pymatgen_cached": 0.0009408825460602256,
-    "atommatch": 3.280591271403763e-05,
+    "pymatgen": 0.0024211127310991287,
+    "pymatgen_supercell": 0.0023190025240182877,
+    "pymatgen_cached": 0.0008773761468806437,
+    "atommatch": 3.033053105456563e-05,
     "verdicts": [
      "True",
      "True",
@@ -93,10 +95,10 @@
    {
     "case": "random Li2O (24 atoms)",
     "atoms": 24,
-    "pymatgen": 0.00348864309489727,
-    "pymatgen_supercell": 0.003580639138817787,
-    "pymatgen_cached": 0.0014977645354740548,
-    "atommatch": 5.350044004530775e-05,
+    "pymatgen": 0.0033227335661649704,
+    "pymatgen_supercell": 0.003388272598385811,
+    "pymatgen_cached": 0.0013844392661537443,
+    "atommatch": 4.803367409872138e-05,
     "verdicts": [
      "True",
      "True",
@@ -306,18 +308,18 @@
   "grouping": [
    {
     "n": 20,
-    "pymatgen": 0.037842705845832825,
+    "pymatgen": 0.03546040318906307,
     "pmg_groups": 12,
-    "am_1thread": 0.0003493422221752905,
-    "am_all": 0.0003802452236413956,
+    "am_1thread": 0.0003140123534790227,
+    "am_all": 0.001621003355830908,
     "am_groups": 12
    },
    {
     "n": 100,
-    "pymatgen": 0.363107368350029,
+    "pymatgen": 0.31095816753804684,
     "pmg_groups": 29,
-    "am_1thread": 0.0020932510657154994,
-    "am_all": 0.0018131981507457536,
+    "am_1thread": 0.0019741704314947127,
+    "am_all": 0.007510145860058921,
     "am_groups": 29
    }
   ]

@@ -77,16 +77,17 @@ pairs it can report a value above the true minimum.
 ## Performance
 
 Measured with `benchmarks/bench_mol.py` (raw results in `benchmarks/results/molecules-apex.json`) on an Intel i9-13900KF with Python 3.12, pymatgen 2026.10.24 and RDKit 2026.09.3; times are medians after a warm-up call. Conformers are RDKit
-ETKDG + MMFF. RDKit grouping uses the same greedy rule with `GetBestRMS`.
+ETKDG + MMFF. RDKit grouping uses the same greedy rule with `GetBestRMS`, in a
+single-threaded Python loop; atommatch groups on all 32 threads.
 
 **De-duplicating 300 conformers at 0.25 Å (all atoms, including H):**
 
 | Molecule | Atoms | atommatch | RDKit | Speedup | Unique (both) | Same groups |
 |---|---:|---:|---:|---:|---:|---|
-| caffeine | 24 | 2.7 ms | 72 ms | 27× | 1 | yes |
-| octanol | 27 | 32 ms | 24.0 s | 757× | 231 | yes |
-| ibuprofen | 33 | 65 ms | 7.8 s | 120× | 36 | yes |
-| cholesterol | 74 | 0.75 s | not run (1.8 s per pair) | — | 300 | — |
+| caffeine | 24 | 0.90 ms | 69 ms | 76× | 1 | yes |
+| octanol | 27 | 10.5 ms | 22.9 s | 2,179× | 231 | yes |
+| ibuprofen | 33 | 24 ms | 7.4 s | 308× | 36 | yes |
+| cholesterol | 74 | 0.27 s | not run (1.7 s per pair) | — | 300 | — |
 
 RDKit enumerates bond-graph symmetries, and cholesterol has more than 100 000
 of them, so a single `GetBestRMS` call takes seconds.
@@ -115,11 +116,11 @@ What the RMSD columns mean:
 
 | Molecule | Atoms | atommatch | pymatgen Hungarian | RDKit GetBestRMS |
 |---|---:|---:|---:|---:|
-| ethanol | 9 | 0.016 ms | 0.39 ms | 0.011 ms |
-| caffeine | 24 | 0.052 ms | 0.41 ms | 0.20 ms |
-| octanol | 27 | 0.31 ms | 0.43 ms | 0.70 ms |
-| ibuprofen | 33 | 6.8 ms | 0.48 ms | 1.7 ms |
-| cholesterol | 74 | 32 ms | 0.88 ms | 1760 ms |
+| ethanol | 9 | 0.017 ms | 0.26 ms | 0.013 ms |
+| caffeine | 24 | 0.049 ms | 0.38 ms | 0.18 ms |
+| octanol | 27 | 0.29 ms | 0.40 ms | 0.67 ms |
+| ibuprofen | 33 | 6.3 ms | 0.45 ms | 1.6 ms |
+| cholesterol | 74 | 30 ms | 0.83 ms | 1670 ms |
 
 pymatgen's `HungarianOrderMatcher` is faster on large molecules: it aligns
 principal axes once, while `get_rmsd` searches many rotation seeds. The search costs

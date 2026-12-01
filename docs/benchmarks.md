@@ -11,7 +11,7 @@ results in `benchmarks/results/crystals-apex.json`. Setup:
 |---|---|
 | CPU | Intel Core i9-13900KF (8 P + 16 E cores, 32 threads) |
 | OS | Rocky Linux 9 |
-| Software | Python 3.12.13, NumPy 2.5.5, pymatgen 2026.10.24, atommatch 0.1.0 (commit f82780d plus the benchmark changes) |
+| Software | Python 3.12.13, NumPy 2.5.5, pymatgen 2026.10.24, atommatch 0.1.0 (commit e9dd285) |
 | Reference | pymatgen `StructureMatcher()` with default settings, and `StructureMatcher(attempt_supercell=True)` |
 
 Inputs:
@@ -39,13 +39,13 @@ Timing:
 
 | Case | pymatgen | pymatgen, `attempt_supercell` | pymatgen, cached | atommatch | Speedup (uncached) | Verdicts (pmg / supercell / atommatch) |
 |---|---:|---:|---:|---:|---:|:-:|
-| Rocksalt, conventional (8 atoms) | 3.79 ms | 3.70 ms | 0.55 ms | 36 µs | 104× | ✓ ✓ ✓ |
-| Corundum, conventional (30 atoms) | 3.61 ms | 4.67 ms | 0.69 ms | 70 µs | 52× | ✗ ✓ ✓ |
-| Spinel, primitive (14 atoms) | 2.33 ms | 2.35 ms | 0.89 ms | 58 µs | 40× | ✓ ✓ ✓ |
-| Spinel, conventional (56 atoms) | 6.32 ms | 6.70 ms | 1.39 ms | 122 µs | 52× | ✓ ✓ ✓ |
-| Spinel 2×2×2 (448 atoms) | 280 ms | 335 ms | 9.4 ms | 1.02 ms | 274× | ✗ ✓ ✓ |
-| Random Li₂O (12 atoms) | 2.56 ms | 2.49 ms | 0.94 ms | 33 µs | 78× | ✓ ✓ ✓ |
-| Random Li₂O (24 atoms) | 3.49 ms | 3.58 ms | 1.50 ms | 54 µs | 65× | ✓ ✓ ✓ |
+| Rocksalt, conventional (8 atoms) | 3.56 ms | 3.50 ms | 0.51 ms | 27 µs | 130× | ✓ ✓ ✓ |
+| Corundum, conventional (30 atoms) | 3.44 ms | 4.48 ms | 0.65 ms | 59 µs | 58× | ✗ ✓ ✓ |
+| Spinel, primitive (14 atoms) | 2.17 ms | 2.20 ms | 0.84 ms | 32 µs | 67× | ✓ ✓ ✓ |
+| Spinel, conventional (56 atoms) | 5.97 ms | 6.77 ms | 1.31 ms | 92 µs | 65× | ✓ ✓ ✓ |
+| Spinel 2×2×2 (448 atoms) | 263 ms | 271 ms | 8.7 ms | 0.92 ms | 287× | ✗ ✓ ✓ |
+| Random Li₂O (12 atoms) | 2.42 ms | 2.32 ms | 0.88 ms | 30 µs | 80× | ✓ ✓ ✓ |
+| Random Li₂O (24 atoms) | 3.32 ms | 3.39 ms | 1.38 ms | 48 µs | 69× | ✓ ✓ ✓ |
 
 Notes:
 
@@ -53,7 +53,7 @@ Notes:
   conventional cell kept its full size in pymatgen's primitive-cell step. With
   `attempt_supercell=True`, pymatgen matches the same cases as atommatch (see
   [Relation to pymatgen](pymatgen.md)).
-- **Cached pymatgen.** Against pymatgen's cached time, the speedup is 9–28×.
+- **Cached pymatgen.** Against pymatgen's cached time, the speedup is 10–29×.
 - **Small structures.** Here atommatch's time is mostly reading the pymatgen object.
   Pass ASE `Atoms` or raw arrays, or prepare structures once (see the
   [guide](guide.md#comparing-many-pairs-prepare-once)), when calling `fit` in a hot
@@ -101,11 +101,13 @@ independent sets it has not seen. Thread counts are set with `RAYON_NUM_THREADS`
 
 | N structures | pymatgen | atommatch, 1 thread | atommatch, 32 threads | Groups (both) | Speedup, 1 thread |
 |---:|---:|---:|---:|---:|---:|
-| 20 | 38 ms | 0.35 ms | 0.38 ms | 12 | 108× |
-| 100 | 363 ms | 2.1 ms | 1.8 ms | 29 | 173× |
+| 20 | 35 ms | 0.31 ms | 1.6 ms | 12 | 113× |
+| 100 | 311 ms | 2.0 ms | 7.5 ms | 29 | 158× |
 
-At these sizes, multiple threads add little. The speedup comes from the
-single-threaded matching.
+At these sizes the whole job takes about a millisecond, less than it costs to wake 32
+threads, so one thread is faster. The speedup comes from the single-threaded
+matching. Threads pay off on larger sets: 15× on 32 threads for 1,000 structures
+(see [Ablation](#ablation)).
 
 ## Grouping at scale (N = 2000, 12-atom Li₂O)
 
@@ -114,14 +116,14 @@ including conversion from pymatgen):
 
 | Scenario | Groups | Time |
 |---|---:|---:|
-| noisy snapshots of 50 parents (0.3 Å, 2 % strain) | 96 | 0.04 s |
-| unrelated random structures | 2000 | 0.13 s |
-| same lattice, random positions (worst case) | 2000 | 0.30 s |
+| noisy snapshots of 50 parents (0.3 Å, 2 % strain) | 90 | 0.01 s |
+| unrelated random structures | 2000 | 0.08 s |
+| same lattice, random positions (worst case) | 2000 | 0.29 s |
 
 Grouping compares each structure with every existing representative of the same
 composition, so the cost grows as N × (number of groups). The worst case is many
 distinct structures sharing one composition and lattice: about 2 million pairs in
-0.30 s here.
+0.29 s here.
 
 ## Reproducing
 
@@ -157,6 +159,33 @@ The script uses two benchmark-only hooks, which are not part of the public API:
 - `atommatch._core._ablation_switches()` lists the switch names (empty in normal builds).
 - `Matcher(..., _disable=[...])` and `MoleculeMatcher(..., _disable=[...])` switch off
   the named optimisations. Normal builds reject any name.
+
+Results on the same machine (raw results in `benchmarks/results/ablation-apex.json`),
+one thread. Each cell is the slowdown when that optimisation is switched off:
+
+| Switched off | prepare noisy supercells | `fit`, matching copies | `fit`, unrelated | `get_rms_dist`, symmetric | group 1,000 unrelated |
+|---|---:|---:|---:|---:|---:|
+| own primitive-cell search (moyo instead) | 4.2× | 1.0× | 1.0× | 1.0× | 1.0× |
+| lattice-vector cache | 1.0× | 1.11× | 1.35× | 1.02× | 1.38× |
+| 2·`stol` screen | 1.0× | 3.4× | 23× | 5.4× | 25× |
+| greedy assignment | 1.0× | 1.15× | 1.0× | 1.28× | 1.0× |
+| exact rounding (minimum image) | 1.0× | 1.49× | 1.60× | 2.31× | 1.65× |
+| symmetry pruning | 1.0× | 1.0× | 1.0× | 2.44× | 1.0× |
+| **all of the above** | 4.2× | 3.8× | 24× | 24× | 26× |
+
+| Switched off | 200 octanol conformers | 200 ibuprofen conformers |
+|---|---:|---:|
+| RMSD lower bounds | 9.3× | 1.36× |
+| seed window in `fit` | 5.6× | 3.4× |
+| **both** | 55× | 4.0× |
+
+Every optimisation pays at least 10 % on some workload. Optimisations that gained
+less than about 5 % everywhere have been removed (a successive-minima pre-check on
+lattices, and neighbour windows in grouping).
+
+Threads, all optimisations on, prepared structures: grouping 1,000 unrelated Li₂O
+cells takes 1.24 s on one thread and 79 ms on 32 (15.6×); 1,000 noisy snapshots,
+72 ms and 4.7 ms (15.1×).
 
 ## Profiling
 
