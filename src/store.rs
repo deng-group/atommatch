@@ -7,7 +7,7 @@
 //! `MAGIC`, u32 version, u8 kind (0 crystal, 1 molecule), the matcher's options and
 //! tolerances, u64 count, then `count` items.
 
-use crate::matcher::MatchParams;
+use crate::lattice::MatchParams;
 use crate::molecule::{assemble_mol, MolParams, PreparedMol};
 use crate::structure::{assemble, PrepOptions, Prepared};
 use nalgebra::{Matrix3, Vector3};

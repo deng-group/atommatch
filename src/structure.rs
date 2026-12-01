@@ -5,6 +5,10 @@ use moyo::data::Setting;
 use moyo::MoyoDataset;
 use nalgebra::{Matrix3, Vector3};
 
+/// Composition key: (atomic number, count) sorted by atomic number. Only items with
+/// equal keys are compared.
+pub type Key = Vec<(i32, u32)>;
+
 /// A periodic crystal. `lattice` columns are the lattice vectors (Å).
 #[derive(Clone, Debug)]
 pub struct Xtal {
@@ -59,7 +63,7 @@ pub struct Prepared {
     /// (species, start, end) sorted by species number.
     pub groups: Vec<(i32, usize, usize)>,
     /// Composition key: sorted (species, count) of the prepared (possibly primitive) cell.
-    pub key: Vec<(i32, u32)>,
+    pub key: Key,
     /// Length scale used for distances: (V / N)^(1/3) of the prepared cell (1.0 if scaled).
     pub length_scale: f64,
     /// Successive minima of the lattice (lengths of the Niggli-reduced vectors, ascending).

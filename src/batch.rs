@@ -3,7 +3,7 @@
 use rayon::prelude::*;
 use std::collections::HashMap;
 
-pub type Key = Vec<(i32, u32)>;
+pub use crate::structure::Key;
 
 /// Anything with a composition key; only items with equal keys are compared.
 pub trait Keyed: Sync + Send {
@@ -17,6 +17,12 @@ impl<T: Keyed> Keyed for std::sync::Arc<T> {
 }
 
 impl Keyed for crate::structure::Prepared {
+    fn key(&self) -> &Key {
+        &self.key
+    }
+}
+
+impl Keyed for crate::molecule::PreparedMol {
     fn key(&self) -> &Key {
         &self.key
     }

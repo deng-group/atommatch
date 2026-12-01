@@ -4,7 +4,7 @@ use crate::molecule::{fit_mol, match_mol, prepare_mol, MolParams, Molecule, Prep
 use crate::structure::{prepare, PrepOptions, Prepared, Xtal};
 use nalgebra::{Matrix3, Vector3};
 use numpy::{PyArray1, PyReadonlyArray1, PyReadonlyArray2};
-use crate::io::{self as fmt, FormatError, Header, Reader, Writer};
+use crate::store::{self as fmt, FormatError, Header, Reader, Writer};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyTuple};

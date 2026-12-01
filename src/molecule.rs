@@ -13,7 +13,7 @@
 //!   centroid), sum_k (sigma_k(X_A) - sigma_k(X_B))^2 <= ||X_A - X_B R^T P||_F^2, because
 //!   singular values are invariant to rotation and row permutation.
 
-use crate::batch::{Key, Keyed};
+use crate::structure::Key;
 use crate::lap;
 use nalgebra::{Matrix3, Vector3};
 
@@ -42,12 +42,6 @@ pub struct PreparedMol {
     pub radii: Vec<f64>,
     /// Singular values (descending) of each species block of `pos`.
     pub sing: Vec<[f64; 3]>,
-}
-
-impl Keyed for PreparedMol {
-    fn key(&self) -> &Key {
-        &self.key
-    }
 }
 
 pub fn prepare_mol(m: &Molecule) -> PreparedMol {
