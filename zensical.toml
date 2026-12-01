@@ -1,5 +1,5 @@
 [project]
-site_name = "xtalmatch"
+site_name = "atommatch"
 site_description = "Fast crystal structure matching with a Rust core"
 nav = [
   { "Home" = "index.md" },

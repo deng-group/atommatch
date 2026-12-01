@@ -7,7 +7,7 @@ shift, plus noise. Timings include converting pymatgen objects.
 
 ## Pairwise `fit`
 
-| Case | pymatgen | xtalmatch | Speedup |
+| Case | pymatgen | atommatch | Speedup |
 |---|---:|---:|---:|
 | Rocksalt (8 → 2 atoms) | 3.6 ms | 0.12 ms | 31× |
 | Spinel (56 → 14 atoms) | 18.4 ms | 0.29 ms | 63× |
@@ -16,7 +16,7 @@ shift, plus noise. Timings include converting pymatgen objects.
 | Random Li₂O, 24 atoms | 6.2 ms | 0.11 ms | 54× |
 | Spinel 2×2×2 (448 → 14 atoms) | 762 ms | 2.3 ms | 336× |
 
-For small structures, more than half of xtalmatch's time is reading the pymatgen
+For small structures, more than half of atommatch's time is reading the pymatgen
 object. Pass ASE `Atoms` or raw arrays, or use an `Index`, when calling `fit` in
 a hot loop.
 
@@ -36,7 +36,7 @@ a hot loop.
 
 ## Grouping vs pymatgen
 
-| N structures | pymatgen | xtalmatch | Speedup |
+| N structures | pymatgen | atommatch | Speedup |
 |---:|---:|---:|---:|
 | 20 | 0.12 s | 1.2 ms | 94× |
 | 100 | 1.02 s | 3.4 ms | 299× |

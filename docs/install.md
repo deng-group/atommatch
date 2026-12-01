@@ -1,6 +1,6 @@
 # Installation
 
-xtalmatch is a Rust extension built with [maturin](https://www.maturin.rs/).
+atommatch is a Rust extension built with [maturin](https://www.maturin.rs/).
 One `abi3` wheel works on CPython ≥ 3.9.
 
 ## From source
@@ -8,7 +8,7 @@ One `abi3` wheel works on CPython ≥ 3.9.
 Requirements: a Rust toolchain ([rustup](https://rustup.rs/)) and Python ≥ 3.9.
 
 ```bash
-git clone <repo> xtalmatch && cd xtalmatch
+git clone <repo> atommatch && cd atommatch
 uv venv .venv
 uv pip install --python .venv maturin numpy
 .venv/bin/maturin develop --release        # editable install into .venv

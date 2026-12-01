@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-import xtalmatch
+import atommatch
 from structgen import disguise, prototypes, random_structure
 
 rng = np.random.default_rng(0)
@@ -21,7 +21,7 @@ with open(sys.argv[1], "w") as f:
     for name, a, b in pairs:
         f.write(name + "\n")
         for s in (a, b):
-            lat, frac, num = xtalmatch.to_raw(s)
+            lat, frac, num = atommatch.to_raw(s)
             f.write(f"{len(num)}\n" + " ".join(repr(float(v)) for v in lat.ravel()) + "\n")
             for z, x in zip(num, frac):
                 f.write(f"{int(z)} {float(x[0])!r} {float(x[1])!r} {float(x[2])!r}\n")

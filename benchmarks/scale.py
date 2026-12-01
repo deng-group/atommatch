@@ -3,15 +3,15 @@ import sys, time
 from pathlib import Path
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-import xtalmatch
+import atommatch
 from structgen import disguise, random_structure
 
 rng = np.random.default_rng(0)
-m = xtalmatch.Matcher()
+m = atommatch.Matcher()
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 2000
 
 def run(name, structs):
-    t = time.perf_counter(); raws = [xtalmatch.to_raw(s) for s in structs]; tc = time.perf_counter() - t
+    t = time.perf_counter(); raws = [atommatch.to_raw(s) for s in structs]; tc = time.perf_counter() - t
     t = time.perf_counter(); labels = m._core.group(raws); tg = time.perf_counter() - t
     print(f"{name:<40} N={len(structs)}  groups={len(set(labels)):<5} to_raw {tc:6.2f}s  group {tg:6.2f}s")
 

@@ -1,7 +1,7 @@
 # API reference
 
-::: xtalmatch.Matcher
+::: atommatch.Matcher
 
-::: xtalmatch.Index
+::: atommatch.Index
 
-::: xtalmatch.to_raw
+::: atommatch.to_raw

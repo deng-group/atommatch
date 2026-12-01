@@ -1,15 +1,15 @@
-# xtalmatch
+# atommatch
 
 Fast crystal structure matching with a Rust core (PyO3), in the spirit of
 pymatgen's `StructureMatcher` but with its own (simpler, documented) semantics.
 
 ```python
-import xtalmatch
-m = xtalmatch.Matcher(ltol=0.2, stol=0.3, angle_tol=5.0)   # pymatgen-like defaults
+import atommatch
+m = atommatch.Matcher(ltol=0.2, stol=0.3, angle_tol=5.0)   # pymatgen-like defaults
 m.fit(a, b)                    # pymatgen Structure, ASE Atoms, or (lattice_rows, frac, Z) tuples
 m.get_rms_dist(a, b)           # (rms, max) in units of (V/N)^(1/3), or None
 m.group_structures(structs)    # parallel, composition-bucketed
-idx = xtalmatch.Index(m, database)
+idx = atommatch.Index(m, database)
 idx.query(s); idx.query_first(new_structs)   # novelty check against a database
 ```
 

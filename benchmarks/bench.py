@@ -1,4 +1,4 @@
-"""Compare xtalmatch with pymatgen StructureMatcher: speed and verdict agreement."""
+"""Compare atommatch with pymatgen StructureMatcher: speed and verdict agreement."""
 import sys, time
 from pathlib import Path
 
@@ -6,11 +6,11 @@ import numpy as np
 from pymatgen.analysis.structure_matcher import StructureMatcher
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-import xtalmatch
+import atommatch
 from structgen import disguise, prototypes, random_structure
 
 rng = np.random.default_rng(0)
-sm, xm = StructureMatcher(), xtalmatch.Matcher()
+sm, xm = StructureMatcher(), atommatch.Matcher()
 
 
 def timeit(f, n=1):
@@ -21,7 +21,7 @@ def timeit(f, n=1):
 
 
 print("== pairwise fit (disguised copy, noise 0.05 Å) ==")
-print(f"{'case':<28}{'pymatgen ms':>12}{'xtalmatch ms':>14}{'speedup':>9}  verdicts")
+print(f"{'case':<28}{'pymatgen ms':>12}{'atommatch ms':>14}{'speedup':>9}  verdicts")
 cases = [(n, s, None) for n, s in prototypes().items() if n in ("rocksalt", "spinel", "corundum")]
 cases += [("random Li2O x4 (12 at)", random_structure(rng, n_fu=4), None),
           ("random Li2O x8 (24 at)", random_structure(rng, n_fu=8, min_dist=1.0), None),
@@ -58,4 +58,4 @@ for nproto_copies in [20, 100]:
         structs.append(disguise(base[rng.integers(len(base))], rng, noise=0.05))
     tx, gx = timeit(lambda: xm.group_structures(structs))
     tp, gp = timeit(lambda: sm.group_structures(structs))
-    print(f"N={len(structs):<5} pymatgen {tp:7.2f}s ({len(gp)} groups)  xtalmatch {tx*1e3:7.1f} ms ({len(gx)} groups)  speedup {tp/tx:.0f}x")
+    print(f"N={len(structs):<5} pymatgen {tp:7.2f}s ({len(gp)} groups)  atommatch {tx*1e3:7.1f} ms ({len(gx)} groups)  speedup {tp/tx:.0f}x")

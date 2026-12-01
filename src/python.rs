@@ -24,7 +24,7 @@ fn to_xtal(s: &RawStruct) -> PyResult<Xtal> {
     Ok(Xtal { lattice, frac, species: num.to_vec() })
 }
 
-#[pyclass(module = "xtalmatch._core", frozen)]
+#[pyclass(module = "atommatch._core", frozen)]
 pub struct CoreMatcher {
     params: MatchParams,
     prep: PrepOptions,
@@ -72,7 +72,7 @@ impl CoreMatcher {
     }
 }
 
-#[pyclass(module = "xtalmatch._core")]
+#[pyclass(module = "atommatch._core")]
 pub struct CoreIndex {
     matcher: Py<CoreMatcher>,
     index: Index,

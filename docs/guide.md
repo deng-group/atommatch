@@ -27,7 +27,7 @@ Inputs can be mixed in one call. Disordered (partial-occupancy) structures are r
 ## Tolerances
 
 ```python
-m = xtalmatch.Matcher(ltol=0.2, stol=0.3, angle_tol=5.0,
+m = atommatch.Matcher(ltol=0.2, stol=0.3, angle_tol=5.0,
                       primitive_cell=True, scale=True, symprec=0.1)
 ```
 
@@ -66,11 +66,11 @@ in parallel.
 
 ## Querying a database
 
-When the same reference set is queried repeatedly, use an [`Index`](api.md#xtalmatch.Index).
+When the same reference set is queried repeatedly, use an [`Index`](api.md#atommatch.Index).
 It prepares each stored structure once.
 
 ```python
-idx = xtalmatch.Index(m, known_structures)
+idx = atommatch.Index(m, known_structures)
 idx.query(s)              # all matching indices
 idx.query_first(batch)    # per query: lowest matching index, or None if novel
 idx.add(more_structures)  # indices continue from len(idx)
@@ -86,4 +86,4 @@ novel = [c for c, h in zip(candidates, hits) if h is None]
 ## Threads
 
 Parallel work uses rayon's global pool, one thread per core by default.
-Set `RAYON_NUM_THREADS` before importing xtalmatch to limit it, e.g. on shared nodes.
+Set `RAYON_NUM_THREADS` before importing atommatch to limit it, e.g. on shared nodes.

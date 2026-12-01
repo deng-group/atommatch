@@ -3,11 +3,11 @@ import pytest
 from pymatgen.analysis.structure_matcher import StructureMatcher
 from pymatgen.io.ase import AseAtomsAdaptor
 
-import xtalmatch
+import atommatch
 from structgen import disguise, prototypes, random_structure
 
 PROTOS = prototypes()
-M = xtalmatch.Matcher()
+M = atommatch.Matcher()
 
 
 @pytest.mark.parametrize("name", list(PROTOS))
@@ -74,6 +74,6 @@ def test_group_and_index():
     for i in range(len(structs)):
         for j in range(len(structs)):
             assert (labels[i] == labels[j]) == (truth[i] == truth[j])
-    idx = xtalmatch.Index(M, [PROTOS[n] for n in names])
+    idx = atommatch.Index(M, [PROTOS[n] for n in names])
     assert idx.query_first(structs) == truth
     assert idx.query(PROTOS["rutile"]) == [names.index("rutile")]
