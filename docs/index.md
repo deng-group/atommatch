@@ -1,10 +1,12 @@
 # atommatch
 
-**Fast crystal structure matching with a Rust core.**
+**Fast structure matching for crystals and molecules, with a Rust core.**
 
-atommatch decides whether two periodic crystal structures are the same up to
-lattice choice, rotation, translation, site ordering, supercell and small distortions,
-in the spirit of pymatgen's `StructureMatcher`, typically **10–100× faster**.
+atommatch decides whether two structures are the same. For crystals, "the same"
+means up to lattice choice, rotation, translation, site ordering, supercell and
+small distortions, like pymatgen's `StructureMatcher`, at **30–300×** its speed.
+For molecules, it means up to rotation, translation and atom ordering within a
+given RMSD, and it de-duplicates conformer ensembles **25–700×** faster than RDKit.
 
 ```python
 import atommatch
@@ -25,4 +27,5 @@ groups = m.group_structures(structs)    # parallel de-duplication
 | Is A the same as B? | [`Matcher.fit`](api.md#atommatch.Matcher.fit) |
 | How different are they? | [`Matcher.get_rms_dist`](api.md#atommatch.Matcher.get_rms_dist) |
 | De-duplicate a list | [`Matcher.group_structures`](api.md#atommatch.Matcher.group_structures) |
+| Compare or de-duplicate molecules | [`MoleculeMatcher`](molecules.md) |
 | Is a new structure already in my database? | [`Index`](api.md#atommatch.Index) |

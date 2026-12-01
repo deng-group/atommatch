@@ -1,10 +1,14 @@
 [project]
 site_name = "atommatch"
-site_description = "Fast crystal structure matching with a Rust core"
+site_url = "https://deng-group.github.io/atommatch/"
+repo_url = "https://github.com/deng-group/atommatch"
+repo_name = "deng-group/atommatch"
+site_description = "Fast structure matching for crystals and molecules, with a Rust core"
 nav = [
   { "Home" = "index.md" },
   { "Installation" = "install.md" },
   { "User guide" = "guide.md" },
+  { "Molecules" = "molecules.md" },
   { "How it works" = "algorithm.md" },
   { "Differences from pymatgen" = "pymatgen.md" },
   { "Benchmarks" = "benchmarks.md" },

@@ -28,7 +28,7 @@ Inputs can be mixed in one call. Disordered (partial-occupancy) structures are r
 
 ```python
 m = atommatch.Matcher(ltol=0.2, stol=0.3, angle_tol=5.0,
-                      primitive_cell=True, scale=True, symprec=0.1)
+                      primitive_cell=True, scale=True, symprec=None)
 ```
 
 | Parameter | Meaning |
@@ -38,7 +38,7 @@ m = atommatch.Matcher(ltol=0.2, stol=0.3, angle_tol=5.0,
 | `angle_tol` | lattice angles may differ by this many degrees |
 | `primitive_cell` | reduce to the primitive cell first (handles supercells) |
 | `scale` | normalise volume per atom (ignore uniform expansion) |
-| `symprec` | Å tolerance for finding the primitive cell |
+| `symprec` | Å tolerance for finding the primitive cell; `None` (default) uses `0.5 × stol × (V/N)^(1/3)`, so a noisy supercell reduces whenever it would match its primitive cell |
 
 Defaults equal pymatgen's `StructureMatcher` defaults. For relaxed-structure
 de-duplication a tighter `stol` (0.1–0.2) is often more appropriate.

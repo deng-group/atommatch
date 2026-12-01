@@ -5,11 +5,14 @@ pairwise search.
 
 ## 1. Preparation
 
-1. **Primitive cell** from pure translations, without a space-group search:
+1. **Primitive cell** from pure translations, without a space-group search. The
+   tolerance `symprec` defaults to half the site tolerance, `0.5 × stol × (V/N)^(1/3)`,
+   so reducing a structure never merges atoms that matching would keep apart.
    Niggli-reduce, then take candidate translations from one site of the rarest
    species to the others. A candidate is screened at `2·symprec` (the anchor's own
    error shifts every image), refined to the mean displacement, and verified at
-   `symprec` with a cell-list neighbour search. Each verified translation is a group
+   `symprec` with a cell-list search for the *nearest* atom of the same element. A
+   candidate is rejected unless it maps the sites one-to-one. Each verified translation is a group
    generator; the rest of the group comes from composing atom permutations, which
    needs no further searching. The primitive basis is the integer Hermite basis of
    `k·eᵢ` and `k·t` divided by `k`. Equivalent atoms are averaged; positions are

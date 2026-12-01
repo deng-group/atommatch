@@ -2,11 +2,21 @@
 
 # atommatch
 
-atommatch tells you whether two crystal structures are the same. Structures count as the same when they differ only by choice of unit cell, supercell, rotation, origin, atom order, or small distortions of the lattice and positions. It does the same job as pymatgen's `StructureMatcher`, but the matching runs in Rust and batch work runs in parallel, so it is 30–300× faster.
+[![CI](https://github.com/deng-group/atommatch/actions/workflows/ci.yml/badge.svg)](https://github.com/deng-group/atommatch/actions/workflows/ci.yml)
+[![docs](https://github.com/deng-group/atommatch/actions/workflows/docs.yml/badge.svg)](https://deng-group.github.io/atommatch/)
+
+**Documentation: <https://deng-group.github.io/atommatch/>**
+
+atommatch tells you whether two structures are the same, for both crystals and molecules.
+
+- **Crystals** count as the same when they differ only by choice of unit cell, supercell, rotation, origin, atom order, or small distortions. It does the same job as pymatgen's `StructureMatcher`, 30–300× faster.
+- **Molecules** count as the same when, after the best rotation, translation and ordering of atoms of each element, their RMSD is within a tolerance. It de-duplicates conformer ensembles 25–700× faster than RDKit, with the same groupings in our tests.
+
+The matching runs in Rust and batch work runs in parallel.
 
 Typical uses:
 
-- **De-duplicate** structures from MLIP relaxations, random structure searches or generative models.
+- **De-duplicate** structures from MLIP relaxations, random structure searches, generative models or conformer searches.
 - **Check novelty**: is a new structure already in my database?
 - **Compare** two structures and get the RMS displacement between them.
 
@@ -17,7 +27,7 @@ Typical uses:
 | `fit`, random 24-atom Li₂O | 6.2 ms | 0.11 ms | 54× |
 | group 100 structures | 1.02 s | 3.4 ms | 299× |
 
-On 600 random structure pairs, from exact copies to 0.8 Å noise and unrelated structures, atommatch and pymatgen gave the same verdict on every pair. Where both find a match, the RMS displacements agree to about 10⁻¹⁵. See [benchmarks](docs/benchmarks.md) for the method and more cases.
+On 600 random structure pairs, from exact copies to 0.8 Å noise and unrelated structures, atommatch and pymatgen gave the same verdict on every pair. Where both find a match, the RMS displacements agree to about 10⁻¹⁵. See [benchmarks](https://deng-group.github.io/atommatch/benchmarks/) for the method and more cases.
 
 ## Installation
 
@@ -52,6 +62,23 @@ numbers = [11, 17]                                     # atomic numbers
 m.fit((lattice, frac, numbers), atoms)
 ```
 
+### Molecules
+
+```python
+mm = atommatch.MoleculeMatcher(rmsd_tol=0.1)   # Å; allow_reflection=False keeps enantiomers apart
+mm.fit(a, b)                                   # ASE Atoms, pymatgen Molecule, or (positions, numbers)
+mm.get_rmsd(a, b)                              # lowest RMSD found, in Å
+labels = mm.group_labels(conformers)           # de-duplicate an ensemble
+```
+
+| 300 conformers, 0.25 Å, all atoms | atommatch | RDKit `GetBestRMS` | Speedup |
+| --- | ---: | ---: | ---: |
+| octanol (27 atoms) | 74 ms | 50.8 s | 688× |
+| ibuprofen (33 atoms) | 160 ms | 17.5 s | 110× |
+| cholesterol (74 atoms) | 2.6 s | ~3.7 s *per pair* | — |
+
+Unlike RDKit, atommatch needs no bonds: any two atoms of the same element may swap. See [Molecules](https://deng-group.github.io/atommatch/molecules/) for what that means and for accuracy tests.
+
 ### De-duplicate a list
 
 ```python
@@ -75,13 +102,13 @@ Batch work runs on all cores. Set `RAYON_NUM_THREADS` to limit it on shared node
 
 ## How it works
 
-1. **Prepare each structure once.** Reduce it to its primitive cell using pure translations (no space-group search), Niggli-reduce the lattice, and scale to the same volume per atom.
+1. **Prepare each structure once.** Reduce it to its primitive cell using pure translations (no space-group search, tolerance tied to `stol` so noisy supercells still reduce), Niggli-reduce the lattice, and scale to the same volume per atom.
 2. **Search lattices.** List the integer combinations of one cell's lattice vectors whose lengths and angles match the other cell within `ltol` and `angle_tol`.
 3. **Match sites.** For each candidate lattice, anchor on one atom of the rarest element, reject most translations with a cheap distance screen, assign atoms element by element, refine the translation, and accept if every atom lies within `stol`.
 
-Details are in [How it works](docs/algorithm.md).
+Details are in [How it works](https://deng-group.github.io/atommatch/algorithm/).
 
-## Differences from pymatgen
+## Differences from pymatgen (crystals)
 
 atommatch is not a line-by-line port of `StructureMatcher`:
 
@@ -89,7 +116,7 @@ atommatch is not a line-by-line port of `StructureMatcher`:
 - Elements are compared by atomic number. Oxidation states, disordered structures and species-agnostic matching are not supported yet.
 - pymatgen sometimes fails to find the primitive cell of a slightly distorted conventional cell, and then reports no match. atommatch finds the primitive cell in these cases.
 
-See [Differences from pymatgen](docs/pymatgen.md).
+See [Differences from pymatgen](https://deng-group.github.io/atommatch/pymatgen/).
 
 ## Development
 

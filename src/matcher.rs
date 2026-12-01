@@ -290,3 +290,164 @@ pub fn match_prepared(a: &Prepared, b: &Prepared, p: &MatchParams, early_exit: b
     }
     best
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::structure::{prepare, PrepOptions, Xtal};
+    use crate::testutil::*;
+
+    const OPT: PrepOptions = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3 };
+    const P: MatchParams = MatchParams { ltol: 0.2, stol: 0.3, angle_tol: 5.0 };
+
+    fn single_atom(rows: [[f64; 3]; 3]) -> Prepared {
+        prepare(&Xtal::from_rows(rows, vec![[0.0; 3]], vec![1]), &PrepOptions { primitive: false, ..OPT })
+    }
+
+    #[test]
+    fn cubic_lattice_has_48_candidates() {
+        let c = single_atom([[3.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 3.0]]);
+        let p = MatchParams { ltol: 0.05, stol: 0.3, angle_tol: 1.0 };
+        assert_eq!(candidate_lattices(&c, &c, &p).len(), 48);
+    }
+
+    #[test]
+    fn orthorhombic_lattice_has_8_candidates() {
+        let o = single_atom([[3.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 5.0]]);
+        let p = MatchParams { ltol: 0.05, stol: 0.3, angle_tol: 1.0 };
+        assert_eq!(candidate_lattices(&o, &o, &p).len(), 8);
+    }
+
+    #[test]
+    fn candidates_are_unimodular_and_within_tolerance() {
+        let mut rng = Rng(3);
+        let a = prepare(&random_xtal(&mut rng, 5), &OPT);
+        let b = prepare(&disguise(&random_xtal(&mut Rng(3), 5), &unimodular(1), &mut rng, 0.0), &OPT);
+        let cands = candidate_lattices(&a, &b, &P);
+        assert!(!cands.is_empty());
+        for m in cands {
+            let mf = m.map(|e| e as f64);
+            assert!((mf.determinant().abs() - 1.0).abs() < 1e-9);
+            let lb = b.lattice * mf;
+            for i in 0..3 {
+                let (la, l) = (a.lattice.column(i).norm(), lb.column(i).norm());
+                assert!(l >= la * (1.0 - P.ltol) - 1e-9 && l <= la * (1.0 + P.ltol) + 1e-9);
+            }
+        }
+    }
+
+    #[test]
+    fn very_different_lattices_have_no_candidates() {
+        let cubic = single_atom([[3.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 3.0]]);
+        let long = single_atom([[2.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 6.75]]);
+        assert!(candidate_lattices(&cubic, &long, &P).is_empty());
+    }
+
+    #[test]
+    fn min_image_matches_brute_force() {
+        let mut rng = Rng(17);
+        let red = moyo::base::Lattice { basis: random_xtal(&mut rng, 1).lattice }.niggli_reduce().unwrap().0.basis;
+        for _ in 0..500 {
+            let df = rng.vec() * 6.0;
+            let (d2, r) = min_image(&df, &red, 0.0, false); // screen 0: always scan neighbours
+            let mut brute = f64::INFINITY;
+            for i in -3..=3 {
+                for j in -3..=3 {
+                    for k in -3..=3 {
+                        let v = df + Vector3::new(i as f64, j as f64, k as f64);
+                        brute = brute.min((red * v).norm_squared());
+                    }
+                }
+            }
+            assert!((d2 - brute).abs() < 1e-9, "{d2} vs {brute}");
+            assert!(((red * r).norm_squared() - d2).abs() < 1e-9);
+            assert!((r - df).iter().all(|e| (e - e.round()).abs() < 1e-9), "image differs by a lattice vector");
+        }
+    }
+
+    #[test]
+    fn identical_and_disguised_copies_match_with_zero_rms() {
+        let mut rng = Rng(21);
+        for n in [1, 3, 6] {
+            let x = random_xtal(&mut rng, n);
+            let a = prepare(&x, &OPT);
+            for k in 0..3 {
+                let b = prepare(&disguise(&x, &unimodular(k), &mut rng, 0.0), &OPT);
+                let r = match_prepared(&a, &b, &P, false).expect("disguised copy must match");
+                assert!(r.rms < 1e-6 && r.max_dist < 1e-6, "n={n} k={k}: {r:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn noisy_copy_matches_within_stol() {
+        let mut rng = Rng(22);
+        let x = random_xtal(&mut rng, 6);
+        let a = prepare(&x, &OPT);
+        let b = prepare(&disguise(&x, &unimodular(2), &mut rng, 0.05), &OPT);
+        let r = match_prepared(&a, &b, &P, false).unwrap();
+        assert!(r.rms > 0.0 && r.max_dist <= P.stol);
+    }
+
+    #[test]
+    fn full_search_is_at_least_as_good_as_early_exit() {
+        let mut rng = Rng(23);
+        let x = rocksalt();
+        let a = prepare(&x, &OPT);
+        let b = prepare(&disguise(&x, &unimodular(1), &mut rng, 0.05), &OPT);
+        let early = match_prepared(&a, &b, &P, true).unwrap();
+        let full = match_prepared(&a, &b, &P, false).unwrap();
+        assert!(full.rms <= early.rms + 1e-12);
+    }
+
+    #[test]
+    fn polymorphs_do_not_match() {
+        assert!(match_prepared(&prepare(&rocksalt(), &OPT), &prepare(&zincblende(), &OPT), &P, false).is_none());
+    }
+
+    #[test]
+    fn composition_mismatch_does_not_match() {
+        let mut x = rocksalt();
+        x.species[0] = 19;
+        assert!(match_prepared(&prepare(&rocksalt(), &OPT), &prepare(&x, &OPT), &P, false).is_none());
+    }
+
+    #[test]
+    fn large_displacement_does_not_match() {
+        let x = rocksalt();
+        let a = prepare(&x, &PrepOptions { primitive: false, ..OPT });
+        let mut y = x.clone();
+        y.frac[1] += Vector3::new(0.2, 0.0, 0.0); // 1.1 Å shift of one Cl in an 8-atom cell
+        let b = prepare(&y, &PrepOptions { primitive: false, ..OPT });
+        assert!(match_prepared(&a, &b, &MatchParams { stol: 0.1, ..P }, false).is_none());
+        assert!(match_prepared(&a, &b, &MatchParams { stol: 0.6, ..P }, false).is_some());
+    }
+
+    #[test]
+    fn supercell_matches_primitive_cell() {
+        let mut rng = Rng(24);
+        let x = random_xtal(&mut rng, 3);
+        // 2x1x1 supercell
+        let lattice = x.lattice * Matrix3::from_diagonal(&Vector3::new(2.0, 1.0, 1.0));
+        let mut frac = Vec::new();
+        let mut species = Vec::new();
+        for (f, &s) in x.frac.iter().zip(&x.species) {
+            for t in [0.0, 1.0] {
+                frac.push(Vector3::new((f[0] + t) / 2.0, f[1], f[2]));
+                species.push(s);
+            }
+        }
+        let sc = Xtal { lattice, frac, species };
+        let r = match_prepared(&prepare(&x, &OPT), &prepare(&sc, &OPT), &P, false).unwrap();
+        assert!(r.rms < 1e-6);
+        let no_prim = PrepOptions { primitive: false, ..OPT };
+        assert!(match_prepared(&prepare(&x, &no_prim), &prepare(&sc, &no_prim), &P, false).is_none());
+    }
+
+    #[test]
+    fn empty_structures_match_trivially() {
+        let e = Xtal::from_rows([[3.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 3.0]], vec![], vec![]);
+        let p = prepare(&e, &OPT);
+        assert_eq!(match_prepared(&p, &p, &P, true), Some(MatchResult { rms: 0.0, max_dist: 0.0 }));
+    }
+}

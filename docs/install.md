@@ -34,8 +34,20 @@ maturin build --release      # wheel in target/wheels/
 
 ```bash
 uv pip install --python .venv pytest pymatgen ase zensical "mkdocstrings[python]"
-cargo test --release --no-default-features   # Rust unit tests
-cd tests && ../.venv/bin/python -m pytest -q  # Python tests (vs pymatgen)
+cargo test --release --no-default-features   # Rust unit tests (45)
+cd tests && ../.venv/bin/python -m pytest -q  # Python tests (69; crystals vs pymatgen, molecules vs brute force)
 .venv/bin/python benchmarks/bench.py          # speed + agreement benchmark
 .venv/bin/zensical serve                      # this documentation at :8000
 ```
+
+### Coverage
+
+```bash
+cargo install cargo-llvm-cov && rustup component add llvm-tools-preview
+cargo llvm-cov --release --no-default-features --lib --summary-only   # Rust: ~97 % of lines
+cd tests && ../.venv/bin/python -m pytest --cov=atommatch              # Python wrapper: 100 %
+```
+
+The Rust unit tests cover the core directly (lattice search, minimum image, primitive
+cells, matching, grouping, molecules). The Python tests exercise the bindings and
+compare results with pymatgen and with exhaustive search.

@@ -1,5 +1,7 @@
 # Benchmarks
 
+This page covers crystals. For molecules, see [Molecules → Performance](molecules.md#performance).
+
 Measured with `benchmarks/bench.py` and `benchmarks/scale.py` on 4 CPU cores,
 against pymatgen `StructureMatcher()` with default settings. "Disguised" copies
 have a random unimodular basis change, rotation, site permutation and origin

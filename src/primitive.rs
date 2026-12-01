@@ -54,7 +54,7 @@ impl CellList {
         (c[0] * dims[1] + c[1]) * dims[2] + c[2]
     }
 
-    /// Atom of `species` within `tol2` (squared Cartesian) of fractional position `p`.
+    /// Nearest atom of `species` within `tol2` (squared Cartesian) of fractional position `p`.
     fn find(
         &self,
         p: &Vector3<f64>,
@@ -73,6 +73,7 @@ impl CellList {
                 ([0, 1, 0], n)
             }
         };
+        let mut best: (Option<usize>, f64) = (None, tol2);
         let (o0, n0) = offs(c[0], self.dims[0]);
         let (o1, n1) = offs(c[1], self.dims[1]);
         let (o2, n2) = offs(c[2], self.dims[2]);
@@ -85,14 +86,20 @@ impl CellList {
                             continue;
                         }
                         let df = (frac[a] - p).map(|e| e - e.round());
-                        if (lat * df).norm_squared() <= tol2 {
+                        let d2 = (lat * df).norm_squared();
+                        if d2 <= tol2 / 16.0 {
+                            // Within tol/4: a nearer same-species atom would have to sit within
+                            // tol/2 of this one, which the bijection check rejects anyway.
                             return Some(a);
+                        }
+                        if d2 <= best.1 {
+                            best = (Some(a), d2);
                         }
                     }
                 }
             }
         }
-        None
+        best.0
     }
 }
 
@@ -140,10 +147,14 @@ fn map_all(
     lat: &Matrix3<f64>,
     tol2: f64,
 ) -> Option<Vec<usize>> {
-    frac.iter()
+    let perm: Vec<usize> = frac
+        .iter()
         .zip(species)
         .map(|(f, &sp)| cl.find(&(f + t), sp, frac, species, lat, tol2))
-        .collect()
+        .collect::<Option<_>>()?;
+    // A translation must be a bijection on sites; otherwise the tolerance is ambiguous.
+    let mut seen = vec![false; perm.len()];
+    perm.iter().all(|&j| !std::mem::replace(&mut seen[j], true)).then_some(perm)
 }
 
 pub fn find(x: &Xtal, symprec: f64) -> Primitive {
@@ -300,33 +311,7 @@ pub fn find(x: &Xtal, symprec: f64) -> Primitive {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct Rng(u64);
-    impl Rng {
-        fn f(&mut self) -> f64 {
-            self.0 ^= self.0 << 13;
-            self.0 ^= self.0 >> 7;
-            self.0 ^= self.0 << 17;
-            (self.0 >> 11) as f64 / (1u64 << 53) as f64
-        }
-    }
-
-    fn random_xtal(rng: &mut Rng, n: usize) -> Xtal {
-        let lat = Matrix3::new(4.0 + rng.f(), 0.3 * rng.f(), 0.2 * rng.f(),
-                               0.0, 4.5 + rng.f(), 0.3 * rng.f(),
-                               0.0, 0.0, 5.0 + rng.f());
-        loop {
-            let frac: Vec<Vector3<f64>> = (0..n).map(|_| Vector3::new(rng.f(), rng.f(), rng.f())).collect();
-            let ok = (0..n).all(|i| (0..i).all(|j| {
-                let d = (frac[i] - frac[j]).map(|e| e - e.round());
-                (lat * d).norm() > 1.2
-            }));
-            if ok {
-                let species = (0..n).map(|i| [3, 8, 26][i % 3]).collect();
-                return Xtal { lattice: lat, frac, species };
-            }
-        }
-    }
+    use crate::testutil::{random_xtal, Rng};
 
     fn supercell(x: &Xtal, m: &Matrix3<f64>, noise: f64, rng: &mut Rng) -> Xtal {
         let lat = x.lattice * m;
@@ -381,6 +366,69 @@ mod tests {
             }
             // the primitive input itself must be reported as already primitive
             assert!(matches!(find(&x, 0.1), Primitive::AlreadyPrimitive), "trial {trial}");
+        }
+    }
+
+    #[test]
+    fn single_atom_and_unique_species_are_already_primitive() {
+        let mut rng = Rng(3);
+        let mut x = random_xtal(&mut rng, 3);
+        x.species = vec![1, 2, 3]; // every species appears once: no translation possible
+        assert!(matches!(find(&x, 0.1), Primitive::AlreadyPrimitive));
+        let one = Xtal { lattice: x.lattice, frac: vec![x.frac[0]], species: vec![1] };
+        assert!(matches!(find(&one, 0.1), Primitive::AlreadyPrimitive));
+    }
+
+    #[test]
+    fn overlapping_duplicate_is_not_a_translation() {
+        // two atoms of the same species on top of each other must not be read as a
+        // zero translation (which would make the group inconsistent)
+        let mut rng = Rng(4);
+        let mut x = random_xtal(&mut rng, 3);
+        x.frac.push(x.frac[0] + Vector3::new(1e-4, 0.0, 0.0));
+        x.species.push(x.species[0]);
+        assert!(!matches!(find(&x, 0.1), Primitive::Reduced(_)));
+    }
+
+    #[test]
+    fn lattice_basis_spans_generators() {
+        // k = 2, generators: 2*e_i and the body-centring translation (1,1,1)
+        let h = lattice_basis(vec![[2, 0, 0], [0, 2, 0], [0, 0, 2], [1, 1, 1]]).unwrap();
+        assert_eq!(h.map(|e| e as f64).determinant().abs().round() as i64, 4);
+        assert!(lattice_basis(vec![[1, 0, 0], [2, 0, 0]]).is_none(), "rank-deficient input");
+    }
+
+    #[test]
+    fn reduced_cell_sites_keep_species_counts() {
+        let mut rng = Rng(5);
+        let x = random_xtal(&mut rng, 4);
+        let m = Matrix3::new(1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0); // det 2
+        match find(&supercell(&x, &m, 0.0, &mut rng), 0.1) {
+            Primitive::Reduced(p) => {
+                let mut a = p.species.clone();
+                let mut b = x.species.clone();
+                a.sort();
+                b.sort();
+                assert_eq!(a, b);
+                assert!(p.frac.iter().all(|f| f.iter().all(|&e| (0.0..1.0).contains(&e))));
+            }
+            _ => panic!("expected a reduced cell"),
+        }
+    }
+
+    #[test]
+    fn nearest_neighbour_is_used_at_large_tolerance() {
+        // Supercell whose atoms are closer to each other than twice the tolerance: taking the
+        // first atom within the screen instead of the nearest one breaks the translation group.
+        let mut rng = Rng(8);
+        let x = random_xtal(&mut rng, 6);
+        let m = Matrix3::new(2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0);
+        let sc = supercell(&x, &m, 0.02, &mut rng);
+        for symprec in [0.1, 0.3, 0.45] {
+            match find(&sc, symprec) {
+                Primitive::Reduced(p) => assert_eq!(p.natoms(), 6, "symprec {symprec}"),
+                _ => panic!("symprec {symprec}: not reduced"),
+            }
         }
     }
 }

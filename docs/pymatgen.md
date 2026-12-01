@@ -7,7 +7,7 @@ atommatch has its own semantics. It is not a bit-for-bit port of
 | | pymatgen `StructureMatcher` | atommatch |
 |---|---|---|
 | Supercells | `attempt_supercell=True` option | primitive reduction only; primitive cells must have equal species counts |
-| Primitive cell | `get_primitive_structure` | moyo pure-translation search, no refinement |
+| Primitive cell | `get_primitive_structure` (fixed tolerance) | own pure-translation search, no refinement; tolerance tied to `stol` by default; moyo as fallback |
 | Distance metric | average lattice | average metric tensor |
 | Reflections | allowed | allowed |
 | Species comparison | `ElementComparator` and others, oxidation states | atomic number only |

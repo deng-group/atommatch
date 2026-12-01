@@ -24,6 +24,7 @@ dependencies = ["numpy"]
 
 [project.urls]
 Homepage = "https://github.com/deng-group/atommatch"
+Documentation = "https://deng-group.github.io/atommatch/"
 
 [project.optional-dependencies]
 test = ["pytest", "pymatgen", "ase"]

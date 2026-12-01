@@ -33,7 +33,20 @@ impl Xtal {
 pub struct PrepOptions {
     pub primitive: bool,
     pub scale: bool,
-    pub symprec: f64,
+    /// Primitive-cell tolerance in Å. `None`: `0.5 * stol * (V/N)^(1/3)` of the input, so
+    /// that collapsing pseudo-translations stays within the matching tolerance.
+    pub symprec: Option<f64>,
+    /// Site tolerance of the matcher (fraction of (V/N)^(1/3)); used for the automatic symprec.
+    pub stol: f64,
+}
+
+impl PrepOptions {
+    pub fn symprec_for(&self, x: &Xtal) -> f64 {
+        self.symprec.unwrap_or_else(|| {
+            let n = x.natoms().max(1) as f64;
+            0.5 * self.stol * (x.lattice.determinant().abs() / n).cbrt()
+        })
+    }
 }
 
 /// Structure after primitive reduction, Niggli reduction and volume normalisation.
@@ -111,7 +124,7 @@ fn primitive_cell(x: &Xtal, symprec: f64) -> Option<Xtal> {
 
 pub fn prepare(x: &Xtal, opt: &PrepOptions) -> Prepared {
     let base = if opt.primitive && x.natoms() > 1 {
-        primitive_cell(x, opt.symprec).unwrap_or_else(|| x.clone())
+        primitive_cell(x, opt.symprec_for(x)).unwrap_or_else(|| x.clone())
     } else {
         x.clone()
     };
@@ -156,3 +169,108 @@ pub fn prepare(x: &Xtal, opt: &PrepOptions) -> Prepared {
         length_scale: if opt.scale { 1.0 } else { ls },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::*;
+
+    const OPT: PrepOptions = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3 };
+
+    #[test]
+    fn from_rows_stores_vectors_as_columns() {
+        let x = Xtal::from_rows([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 10.0]], vec![[0.1, 0.2, 0.3]], vec![1]);
+        assert_eq!(x.lattice.column(0).as_slice(), &[1.0, 2.0, 3.0]);
+        assert_eq!(x.lattice.column(2).as_slice(), &[7.0, 8.0, 10.0]);
+        assert_eq!(x.natoms(), 1);
+    }
+
+    #[test]
+    fn wrap_maps_into_unit_interval() {
+        for v in [-2.25, -1.0, -0.0, 0.0, 0.3, 1.0, 3.75] {
+            let w = wrap(v);
+            assert!((0.0..1.0).contains(&w), "{v} -> {w}");
+            assert!(((v - w) - (v - w).round()).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn prepare_reduces_scales_and_sorts() {
+        let p = prepare(&rocksalt(), &OPT);
+        assert_eq!(p.frac.len(), 2);
+        assert_eq!(p.key, vec![(11, 1), (17, 1)]);
+        assert_eq!(p.groups, vec![(11, 0, 1), (17, 1, 2)]);
+        assert!((p.lattice.determinant().abs() - 2.0).abs() < 1e-9, "volume per atom must be 1");
+        assert_eq!(p.length_scale, 1.0);
+        assert!(p.frac.iter().all(|f| f.iter().all(|&e| (0.0..1.0).contains(&e))));
+        assert!(moyo::base::Lattice { basis: p.lattice }.is_niggli_reduced());
+    }
+
+    #[test]
+    fn prepare_without_primitive_or_scale_keeps_cell() {
+        let x = rocksalt();
+        let p = prepare(&x, &PrepOptions { primitive: false, scale: false, symprec: None, stol: 0.3 });
+        assert_eq!(p.frac.len(), 8);
+        assert_eq!(p.key, vec![(11, 4), (17, 4)]);
+        let v = x.lattice.determinant().abs();
+        assert!((p.lattice.determinant().abs() - v).abs() < 1e-9);
+        assert!((p.length_scale - (v / 8.0).cbrt()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn prepare_is_invariant_to_representation() {
+        let mut rng = Rng(11);
+        let x = rocksalt();
+        let p0 = prepare(&x, &OPT);
+        for k in 0..3 {
+            let p = prepare(&disguise(&x, &unimodular(k), &mut rng, 0.0), &OPT);
+            assert_eq!(p.key, p0.key);
+            assert!((p.lattice.determinant().abs() - p0.lattice.determinant().abs()).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn auto_symprec_scales_with_stol_and_density() {
+        let x = rocksalt(); // V/N = 5.64^3 / 8
+        let auto = OPT.symprec_for(&x);
+        assert!((auto - 0.5 * 0.3 * (5.64f64.powi(3) / 8.0).cbrt()).abs() < 1e-12);
+        assert_eq!(PrepOptions { symprec: Some(0.01), ..OPT }.symprec_for(&x), 0.01);
+    }
+
+    #[test]
+    fn noisy_conventional_cell_still_reduces_with_auto_symprec() {
+        let mut rng = Rng(23);
+        let noisy = disguise(&rocksalt(), &unimodular(1), &mut rng, 0.05);
+        assert_eq!(prepare(&noisy, &OPT).key, vec![(11, 1), (17, 1)]);
+        // a fixed tolerance below the noise level leaves it unreduced
+        assert_eq!(prepare(&noisy, &PrepOptions { symprec: Some(0.05), ..OPT }).key, vec![(11, 4), (17, 4)]);
+    }
+
+    #[test]
+    fn moyo_fallback_finds_same_primitive_cell() {
+        let x = rocksalt();
+        let p = primitive_cell_moyo(&x, 0.1).expect("moyo primitive");
+        assert_eq!(p.natoms(), 2);
+        assert!((p.lattice.determinant().abs() - x.lattice.determinant().abs() / 4.0).abs() < 1e-6);
+        let mut sp = p.species.clone();
+        sp.sort();
+        assert_eq!(sp, vec![11, 17]);
+    }
+
+    #[test]
+    fn moyo_fallback_declines_primitive_input() {
+        let mut rng = Rng(5);
+        assert!(primitive_cell_moyo(&random_xtal(&mut rng, 4), 0.1).is_none());
+    }
+
+    #[test]
+    fn single_atom_and_empty_structures_prepare() {
+        let one = Xtal::from_rows([[3.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 3.0]], vec![[0.2, 0.2, 0.2]], vec![29]);
+        let p = prepare(&one, &OPT);
+        assert_eq!(p.key, vec![(29, 1)]);
+        let empty = Xtal::from_rows([[3.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 3.0]], vec![], vec![]);
+        let p = prepare(&empty, &OPT);
+        assert!(p.key.is_empty() && p.groups.is_empty());
+    }
+}
+
