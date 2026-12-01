@@ -29,12 +29,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pymatgen.analysis.structure_matcher import StructureMatcher  # noqa: E402
 
 import atommatch  # noqa: E402
-from common import bench, bench_each, environment, fmt_time, print_environment, save  # noqa: E402
+from common import bench, bench_each, environment, fmt_time, parallel_map, print_environment, require_idle, save  # noqa: E402
 from structgen import disguise, prototypes, random_structure  # noqa: E402
 
 SM = StructureMatcher()                           # pymatgen defaults
 SM_SC = StructureMatcher(attempt_supercell=True)  # like-for-like for supercells
 AM = atommatch.Matcher()
+
+
+def pmg_fit(ab):
+    return SM.fit(*ab)
+
+
+def pmg_fit_supercell(ab):
+    return SM_SC.fit(*ab)
+
+
+def pmg_max_dist_loose(ab):
+    r = StructureMatcher(stol=0.6).get_rms_dist(*ab)
+    return np.nan if r is None else r[1]
 
 
 def flags(*v):
@@ -86,14 +99,14 @@ def pairwise_timing(rng):
 
 def compare(pairs, label, supercell_ref=False):
     """Verdicts of pymatgen (default, and optionally attempt_supercell) and atommatch."""
-    vp = np.array([SM.fit(a, b) for a, b in pairs])
+    vp = np.array(parallel_map(pmg_fit, pairs))
     va = np.array([AM.fit(a, b) for a, b in pairs])
     row = dict(label=label, n=len(pairs), pmg_match=float(vp.mean()), am_match=float(va.mean()),
                agree=float((vp == va).mean()), pmg_only=int((vp & ~va).sum()), am_only=int((~vp & va).sum()))
     line = (f"{label:<36}{len(pairs):>5}  pmg {vp.mean():.2f}  am {va.mean():.2f}  agree {(vp == va).mean():.3f}"
             f" ({row['pmg_only']}/{row['am_only']})")
     if supercell_ref:
-        vs = np.array([SM_SC.fit(a, b) for a, b in pairs])
+        vs = np.array(parallel_map(pmg_fit_supercell, pairs))
         row.update(sc_match=float(vs.mean()), agree_sc=float((vs == va).mean()),
                    sc_only=int((vs & ~va).sum()), am_only_sc=int((~vs & va).sum()))
         line += f" | supercell: pmg {vs.mean():.2f} agree {(vs == va).mean():.3f} ({row['sc_only']}/{row['am_only_sc']})"
@@ -144,8 +157,7 @@ def agreement(rng, scale):
     rows.append(compare(neg, "supercells of unrelated structures", supercell_ref=True)[0])
 
     print("-- stol boundary: one site moved by 0.2-0.4 x (V/N)^(1/3) (stol = 0.3), the others by up to 0.005 Å")
-    pairs, ref = [], []
-    loose = StructureMatcher(stol=0.6)
+    pairs = []
     for _ in range(scale * 2):
         a = random_structure(rng, n_fu=2)
         b = disguise(a, rng, noise=0.005)
@@ -153,10 +165,8 @@ def agreement(rng, scale):
         d = rng.normal(size=3)
         b.translate_sites([int(rng.integers(len(b)))], d / np.linalg.norm(d) * x, frac_coords=False, to_unit_cell=True)
         pairs.append((a, b))
-        r = loose.get_rms_dist(a, b)
-        ref.append(np.nan if r is None else r[1])
+    ref = np.array(parallel_map(pmg_max_dist_loose, pairs))
     row, vp, va = compare(pairs, "near the stol boundary")
-    ref = np.array(ref)
     margin = np.abs(ref[vp != va] - 0.3)
     row["disagreement_margin"] = margin.tolist()
     row["max_dist_range"] = [float(np.nanmin(ref)), float(np.nanmax(ref))]
@@ -216,12 +226,15 @@ def grouping():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true", help="fewer pairs (smoke test); results are not saved")
+    ap.add_argument("--force", action="store_true", help="run even if the machine is busy")
     ap.add_argument("--grouping-times", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
     if args.grouping_times:
         print(json.dumps(atommatch_grouping_times()))
         return
+    load = require_idle(args.force)
     env = environment(extra=("pymatgen",))
+    env["load_at_start"] = load
     print_environment(env)
     rng = np.random.default_rng(0)
     results = dict(pairwise=pairwise_timing(rng), agreement=agreement(rng, 20 if args.quick else 100), grouping=grouping())

@@ -4,11 +4,15 @@ from pathlib import Path
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 import atommatch
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import require_idle
 from structgen import disguise, random_structure
 
 rng = np.random.default_rng(0)
 m = atommatch.Matcher()
-N = int(sys.argv[1]) if len(sys.argv) > 1 else 2000
+args = [a for a in sys.argv[1:] if a != "--force"]
+N = int(args[0]) if args else 2000
+print(f"# load at start: {require_idle('--force' in sys.argv):.1f}")
 
 def run(name, structs):
     t = time.perf_counter(); raws = [atommatch.to_raw(s) for s in structs]; tc = time.perf_counter() - t

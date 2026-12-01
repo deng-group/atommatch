@@ -132,6 +132,11 @@ distinct structures sharing one composition and lattice: about 2 million pairs i
 .venv/bin/python benchmarks/bench.py --quick  # smoke test, fewer pairs
 ```
 
+Each script refuses to start when the 1-minute load average is above one core, since
+other jobs distort the timings; `--force` runs it anyway. The load at start is saved
+with the results. pymatgen's reference verdicts, which are not timed, are computed in
+parallel processes.
+
 ## Profiling
 
 `examples/profile.rs` times preparation, `fit`, the full RMS search and the lattice

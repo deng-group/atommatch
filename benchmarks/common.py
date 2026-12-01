@@ -51,6 +51,30 @@ def environment(extra=()) -> dict:
     return env
 
 
+def require_idle(force: bool = False, max_busy: float = 1.0) -> float:
+    """Refuse to benchmark on a busy machine.
+
+    Other jobs distort timings (multi-threaded ones most). Returns the 1-minute load
+    average; exits if it exceeds `max_busy` (in cores) unless `force`.
+    """
+    load = os.getloadavg()[0]
+    if load > max_busy and not force:
+        raise SystemExit(f"machine is busy (1-minute load {load:.1f}); wait, or pass --force to run anyway")
+    return load
+
+
+def parallel_map(f, items, chunksize=8):
+    """`[f(x) for x in items]` across processes, for slow reference tools whose results
+    (not timings) are needed. `f` must be a module-level function."""
+    from concurrent.futures import ProcessPoolExecutor
+
+    items = list(items)
+    if len(items) < 2 * chunksize:
+        return [f(x) for x in items]
+    with ProcessPoolExecutor() as ex:
+        return list(ex.map(f, items, chunksize=chunksize))
+
+
 def print_environment(env: dict) -> None:
     print("# environment")
     for k, v in env.items():

@@ -28,7 +28,7 @@ from rdkit import Chem, RDLogger  # noqa: E402
 from rdkit.Chem import AllChem, rdMolAlign  # noqa: E402
 
 import atommatch  # noqa: E402
-from common import bench, environment, fmt_time, print_environment, save  # noqa: E402
+from common import bench, environment, fmt_time, print_environment, require_idle, save  # noqa: E402
 from molgen import disguise_mol  # noqa: E402
 
 RDLogger.DisableLog("rdApp.*")
@@ -158,8 +158,11 @@ def fmt_pairs(r):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true", help="fewer pairs (smoke test); results are not saved")
+    ap.add_argument("--force", action="store_true", help="run even if the machine is busy")
     args = ap.parse_args()
+    load = require_idle(args.force)
     env = environment(extra=("pymatgen", "rdkit"))
+    env["load_at_start"] = load
     print_environment(env)
     results = dict(pairwise=pairwise(), dedup=dedup(args.quick))
     if not args.quick:
