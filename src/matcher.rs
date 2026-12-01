@@ -260,11 +260,18 @@ pub fn match_prepared(a: &Prepared, b: &Prepared, p: &MatchParams, early_exit: b
         return None;
     }
     let pair = Pair::new(a, b, p);
-    let (lattices, orbit) = distinct_lattices(lattices, a);
     let default_anchor = [pair.anchor_range.0];
-    let anchors: &[usize] = orbit.unwrap_or(&default_anchor);
     let mut best = None;
     let mut sc = Scratch::default();
+    // A matching pair usually matches on the first lattice, so `fit` tries it before the
+    // symmetry analysis, which only pays off when many lattices have to be searched.
+    if early_exit && lattices.len() > 1 {
+        if let Some(r) = pair.search_lattice(&lattices[0], &default_anchor, true, &mut sc, &mut best) {
+            return Some(r);
+        }
+    }
+    let (lattices, orbit) = distinct_lattices(lattices, a);
+    let anchors: &[usize] = orbit.unwrap_or(&default_anchor);
     for m in &lattices {
         if let Some(r) = pair.search_lattice(m, anchors, early_exit, &mut sc, &mut best) {
             return Some(r);
