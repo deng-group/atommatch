@@ -50,11 +50,7 @@ pub fn occupation(x: &Xtal, r: &Reference, opt: &PrepOptions, p: &MatchParams) -
 
 /// `occupation`, searching one lattice per symmetry class (`distinct`) or all of them.
 fn occupation_over(x: &Xtal, r: &Reference, (opt, p): (&PrepOptions, &MatchParams), distinct: bool) -> Option<CrystalOccupation> {
-    let framework = PrepOptions { primitive: false, scale: false, ignore_species: true, ..*opt };
-    let (rs, rr) = (prepare_cell(x, &framework), prepare_cell(&r.cell, &framework));
-    if rs.prepared.frac.is_empty() || rr.prepared.frac.is_empty() {
-        return None;
-    }
+    let (framework, rs, rr) = framework_cells(x, r, opt)?;
     let ratio = rs.prepared.lattice.determinant().abs() / rr.prepared.lattice.determinant().abs();
     let mut ks = plausible_supercells(&rs.prepared, &rr.prepared, p, (ratio, opt.scale));
     let search = Search::new(x, r, (&rs, &rr), p, ks.first()?.0);
@@ -76,6 +72,14 @@ fn occupation_over(x: &Xtal, r: &Reference, (opt, p): (&PrepOptions, &MatchParam
     }
     let (l, best) = best.placement?;
     accepted(&best.score, x.natoms()).then(|| search.report(&frames[l], &best))?
+}
+
+/// The options that compare cells as frameworks, and both cells reduced with them; None
+/// if either has no atoms.
+fn framework_cells(x: &Xtal, r: &Reference, opt: &PrepOptions) -> Option<(PrepOptions, Reduced, Reduced)> {
+    let framework = PrepOptions { primitive: false, scale: false, ignore_species: true, ..*opt };
+    let (rs, rr) = (prepare_cell(x, &framework), prepare_cell(&r.cell, &framework));
+    (!rs.prepared.frac.is_empty() && !rr.prepared.frac.is_empty()).then_some((framework, rs, rr))
 }
 
 /// Point-group operations of the reference with site kinds as species, in the basis of
@@ -406,6 +410,12 @@ impl<'a> Search<'a> {
             }
             (last, r2) = (Some(site_of), self.tol2);
         }
+        self.place(f, t)
+    }
+
+    /// The assignment within the tolerance under translation `t`.
+    fn place(&self, f: &Frame, t: Vector3<f64>) -> Placement {
+        let fit = |i: usize, e: usize| self.fit(f, i, e);
         let near = self.near(f, &t, self.tol2);
         let site_of = assign(&near, self.tol2, &fit);
         Placement { t, score: score(&near, &site_of, &fit, self.r.kinds.sites(f.k)), site_of }
