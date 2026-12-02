@@ -17,12 +17,12 @@ MAX_LINES = 600
 # A new module must be added here.
 LAYERS = [
     {"xtal", "ablation", "lap"},
-    {"primitive"},
+    {"primitive", "occupancy"},
     {"structure"},
     {"lattice"},
     {"symmetry"},
     {"matcher", "molecule"},
-    {"batch", "store", "transform"},
+    {"batch", "store", "transform", "defects", "cluster"},
     {"pyconv"},
     {"python"},
 ]

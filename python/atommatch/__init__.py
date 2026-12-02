@@ -23,11 +23,12 @@ from ._core import (
     PreparedStructure,
     _index_header,
 )
+from ._occupation import Occupation, _cluster_coords, _crystal_coords, _occupation, _reference
 
 __version__ = _version("atommatch")
 
-__all__ = ["Matcher", "MoleculeMatcher", "Index", "Transformation", "PreparedStructure", "PreparedMolecule", "to_raw",
-           "to_raw_molecule"]
+__all__ = ["Matcher", "MoleculeMatcher", "Index", "Transformation", "Occupation", "PreparedStructure", "PreparedMolecule",
+           "to_raw", "to_raw_molecule"]
 
 Raw = Tuple[np.ndarray, np.ndarray, np.ndarray]
 
@@ -262,6 +263,50 @@ class Matcher:
         tr = self.get_transformation(a, b)
         return None if tr is None else tr.mapping
 
+    def get_occupation(self, structure: Any, reference: Any) -> Optional[Occupation]:
+        """Which sites of ``reference`` the atoms of ``structure`` occupy.
+
+        Finds vacancies, substitutions and interstitials relative to an ideal parent, or
+        checks that an ordered snapshot is a decoration of a disordered reference.
+        ``structure``'s cell must be a supercell of ``reference``'s cell (any integer
+        multiple of its volume, in any orientation and setting): for example a defect
+        supercell of the parent, or a Monte Carlo or SQS cell of a disordered structure.
+        Both cells are used as given (no primitive reduction).
+
+        Atoms are matched to ideal sites by position: an atom is on a site if it is within
+        ``stol`` times the ideal site spacing (V/N)^(1/3) of it, N being the number of ideal
+        sites. Elements decide only between placements that put equally many atoms on
+        sites, so a wrong element on a site is reported as a substitution rather than
+        moved elsewhere. ``ltol``, ``angle_tol`` and ``scale`` apply to the lattice as in
+        :meth:`fit`; ``primitive_cell``, ``symprec`` and ``ignore_species`` are not used.
+
+        Parameters
+        ----------
+        structure
+            Ordered structure (pymatgen ``Structure``, ASE ``Atoms`` or raw tuple).
+        reference
+            The ideal structure. A pymatgen ``Structure`` may be disordered: a site
+            ``{"Li": 0.5}`` may hold Li or be empty, a site ``{"Na": 0.5, "K": 0.5}`` holds
+            Na or K. ASE ``Atoms`` and raw tuples are ordered.
+
+        Returns
+        -------
+        Occupation or None
+            See :class:`Occupation`. None if no supercell of the reference fits the
+            structure's lattice, or fewer than half of the atoms sit on sites.
+
+        Examples
+        --------
+        >>> occ = Matcher().get_occupation(defect_supercell, primitive_parent)
+        >>> occ.vacancies, occ.substitutions, occ.interstitials
+        """
+        if isinstance(structure, PreparedStructure) or isinstance(reference, PreparedStructure):
+            raise TypeError("get_occupation needs the structures themselves, not prepared handles")
+        ref, allowed, vacancy_ok = _reference(reference, to_raw, _crystal_coords)
+        raw = to_raw(structure)
+        out = self._core.occupation(raw, (ref, allowed, vacancy_ok))
+        return None if out is None else _occupation(out, raw[2], allowed, vacancy_ok)
+
     def group_labels(self, structures: Sequence[Any]) -> List[int]:
         """Group structures and return labels.
 
@@ -345,6 +390,39 @@ class MoleculeMatcher:
             The RMSD, or ``None`` if the compositions differ.
         """
         return self._core.rmsd(self._raw(a), self._raw(b))
+
+    def get_occupation(self, molecule: Any, reference: Any, stol: float = 0.3) -> Optional[Occupation]:
+        """Which sites of the reference cluster ``reference`` the atoms of ``molecule`` occupy.
+
+        Finds vacancies, substitutions and interstitials (for example adatoms) relative to
+        an ideal cluster or molecule, or checks that ``molecule`` is a decoration of a
+        disordered reference. ``molecule`` is first moved onto ``reference`` by the rigid
+        motion (and, with ``allow_reflection``, mirror) that puts the most atoms on sites.
+        Atom counts may differ.
+
+        Parameters
+        ----------
+        molecule
+            Ordered molecule or cluster (pymatgen ``Molecule``, ASE ``Atoms`` or raw tuple).
+        reference
+            The ideal cluster. A pymatgen ``Molecule`` may be disordered (see
+            :meth:`Matcher.get_occupation`).
+        stol
+            An atom is on a site if it is within ``stol`` times the reference's median
+            nearest-neighbour distance of it.
+
+        Returns
+        -------
+        Occupation or None
+            See :class:`Occupation` (``site_coords`` are Cartesian, in ``molecule``'s
+            frame). None if fewer than half of the atoms sit on sites.
+        """
+        if isinstance(molecule, PreparedMolecule) or isinstance(reference, PreparedMolecule):
+            raise TypeError("get_occupation needs the molecules themselves, not prepared handles")
+        ref, allowed, vacancy_ok = _reference(reference, to_raw_molecule, _cluster_coords)
+        raw = to_raw_molecule(molecule)
+        out = self._core.occupation(raw, (ref, allowed, vacancy_ok), stol)
+        return None if out is None else _occupation(out, raw[1], allowed, vacancy_ok)
 
     def group_labels(self, molecules: Sequence[Any]) -> List[int]:
         """For each molecule, the index of its group's representative."""

@@ -103,7 +103,7 @@ pub fn rmsd_lower_bound_sq(a: &PreparedMol, b: &PreparedMol) -> f64 {
 }
 
 /// Proper rotation R minimising sum |a_i - R b_i|^2 (Kabsch).
-fn kabsch(a: &[Vector3<f64>], b: &[Vector3<f64>]) -> Matrix3<f64> {
+pub fn kabsch(a: &[Vector3<f64>], b: &[Vector3<f64>]) -> Matrix3<f64> {
     let mut h = Matrix3::zeros();
     for (x, y) in a.iter().zip(b) {
         h += x * y.transpose();

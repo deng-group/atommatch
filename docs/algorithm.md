@@ -88,7 +88,37 @@ images are scanned for pairs beyond the screen.
 The lattice search compares cosines against precomputed bounds and checks the
 integer determinant first, so the inner loop has no `acos` calls.
 
-## 4. Batch
+## 4. Occupation of a reference
+
+`get_occupation` matches a structure onto the sites of a reference when atoms may be
+missing, extra or of another element, so the one-to-one assignment above does not
+apply.
+
+- **Placements.** For crystals, the candidate lattices are the supercells of the
+  reference with the structure's volume (lattice search as above, one per class of
+  lattices related by the reference's symmetry). A seed puts one atom of the structure
+  exactly on an ideal site. For clusters, a seed puts three widely spaced,
+  well-coordinated atoms on a triple of reference sites at the same distances, the first
+  only on one site per symmetry orbit of the reference.
+- **Assignment.** Each atom takes at most one site and each site at most one atom,
+  minimising, in this order: atoms on no site, substitutions, atoms on sites that may be
+  empty, and the sum of squared distances. Weighted costs make one assignment problem
+  order solutions this way; it is solved per group of atoms competing for sites (most
+  atoms have one candidate). The translation (or rigid motion) is then refitted on the
+  atoms on sites and the assignment repeated until it is stable.
+- **Pruning.** A seed is screened first: atoms with no site within twice the tolerance,
+  and atoms with no site allowing their element there. For the seed whose anchor is on
+  its site in the best placement, these counts are lower bounds on that placement's
+  interstitials and on its interstitials plus substitutions, so seeds are evaluated in
+  order of these counts and the search stops once none can win. Screening starts with a
+  small limit on off-site atoms, so wrong seeds fail after a few atoms, and raises it
+  only while the best placement has more atoms off-site. Sites near a point are found
+  through a grid of bins at least the screen radius wide.
+- **Anchors.** A seed only finds the optimum if its anchor is on a site there, so up
+  to four anchors are tried, until one gives a placement with every atom on a site (or,
+  for clusters, whose well-coordinated anchors all sit on sites).
+
+## 5. Batch
 
 - `group`: greedy assignment of each structure to the first earlier representative it
   matches. Composition buckets run in parallel. Within a large bucket, structures are

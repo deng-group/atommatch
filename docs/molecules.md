@@ -128,8 +128,34 @@ time but can find lower RMSDs (for cholesterol 1.42 Å versus 1.88 Å). For de-d
 or `Index`. These are far faster than `get_rmsd` because the bounds and early
 exit skip most of the work.
 
+## Defects and disorder
+
+`MoleculeMatcher.get_occupation(molecule, reference)` finds vacancies, substitutions
+and interstitials (for example adatoms) in a cluster or molecule relative to an ideal
+one, as `Matcher.get_occupation` does for crystals (see the
+[user guide](guide.md#defects-and-disorder) for the result). The molecule is moved onto
+the reference by the rigid motion, and the mirror image when `allow_reflection` is
+set, that puts the most atoms on sites. Atom counts may differ:
+
+```python
+ico = Icosahedron("Cu", 3)                     # ase.cluster, 55 atoms
+occ = mm.get_occupation(relaxed_cluster, ico)
+occ.vacancies, occ.substitutions, occ.interstitials
+occ.site_coords                                # ideal sites, Cartesian, in relaxed_cluster's frame
+```
+
+An atom is on a site when it is within `stol` (default 0.3) times the reference's
+median nearest-neighbour distance of it. The reference may be a disordered pymatgen
+`Molecule`. `rmsd_tol` is not used.
+
+The search puts three widely spaced, well-coordinated atoms on every triple of
+reference sites at the same distances, then refines the fit on the atoms that sit on
+sites. It uses the symmetry of the reference, so clusters of one element are fast.
+Clusters with mixed elements and no symmetry take longer: in our tests about 20 ms at
+55 atoms, 0.2 s at 147, 0.7 s at 309 and 1–6 s at 561.
+
 ## Limitations
 
 - Clusters made of many atoms of a single element (e.g. Au₅₅) give many
   equivalent seeds; they work, but have not been tuned yet.
-- Disordered molecules are not supported.
+- Disordered molecules are not supported, except as the reference of `get_occupation`.

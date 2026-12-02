@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- `Matcher.get_occupation(structure, reference)` and
+  `MoleculeMatcher.get_occupation(molecule, reference)`: which sites of a reference (an
+  ideal parent crystal, cluster or molecule) a structure occupies, with vacancies,
+  substitutions and interstitials, per-site occupation and per-atom distances. The
+  reference may be a disordered pymatgen structure; `Occupation.is_decoration` says
+  whether an ordered snapshot is a valid decoration of it. For crystals with vacancies,
+  the mappings agree with pymatgen's `allow_subset=True` in our tests.
+
 ## 0.2.0 (2026-12-02)
 
 New matching options and transformations for crystals; everything from 0.1.0 works

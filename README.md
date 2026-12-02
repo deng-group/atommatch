@@ -65,6 +65,8 @@ m.get_mapping(a, b)            # for each site of a, the matched site of b, or N
 m.get_transformation(a, b)     # mapping plus supercell matrix, rotation, translation
 ```
 
+Defects and disorder: `m.get_occupation(defect_cell, parent)` reports which parent sites each atom occupies, with vacancies, substitutions and interstitials; the parent may be a disordered pymatgen structure, and `.is_decoration` checks an ordered snapshot against it. `MoleculeMatcher.get_occupation` does the same for clusters and molecules.
+
 Options: `ignore_species=True` compares frameworks only (any elements on the same sites), and `attempt_supercell=True` also matches supercells that do not reduce to the primitive cell.
 
 Structures can be pymatgen `Structure` objects, ASE `Atoms`, or plain arrays:

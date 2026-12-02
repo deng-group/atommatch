@@ -117,6 +117,51 @@ as given, without primitive reduction (pymatgen's `get_transformation` requires
 slower than `fit`, and for a noisy supercell that matches only after its reduction
 averages out the noise, `fit` can be True while `get_transformation` returns None.
 
+## Defects and disorder
+
+`get_occupation(structure, reference)` places the sites of a reference (an ideal
+parent, or a disordered structure) in a structure and reports which atom sits on
+each. Atom counts need not agree, so it finds vacancies, substitutions and
+interstitials:
+
+```python
+occ = m.get_occupation(defect_supercell, parent)   # None if the lattices do not fit
+occ.occupation      # per ideal site: atomic number of its atom, 0 if empty
+occ.site_index      # per ideal site: the reference site it is an image of
+occ.site_coords     # per ideal site: fractional coordinates in the structure's cell
+occ.mapping         # per atom: its ideal site, -1 for an interstitial
+occ.distances       # per atom: distance from its site in Å (NaN for interstitials)
+occ.vacancies, occ.substitutions, occ.interstitials
+occ.supercell_matrix                               # S: parent.make_supercell(S) has the structure's cell
+```
+
+The structure's cell must be a supercell of the reference cell, of any size and in
+any setting; both are used as given. An atom is on a site when it is within `stol`
+times the ideal site spacing (V/N)^(1/3) of it, N being the number of ideal sites.
+Sites are matched by position: elements only decide between placements that put
+equally many atoms on sites, so a wrong element on a site is reported as a
+substitution.
+
+**Disordered references.** The reference may be a pymatgen `Structure` with partial
+occupancies. A site `{"Li": 0.5}` may hold Li or be empty, and a site
+`{"Na": 0.5, "K": 0.5}` holds Na or K. `occ.is_decoration` then tells whether an
+ordered snapshot (from Monte Carlo, an SQS or a relaxation) is a valid decoration of
+it: every atom on a site that allows its element, no interstitials, and only
+partially occupied sites empty. Vacancies are only reported on fully occupied sites.
+
+```python
+disordered = Structure(Lattice.cubic(4.2), [{"Li": 0.5}, "O"], [[0, 0, 0], [0.5, 0.5, 0.5]])
+occ = m.get_occupation(snapshot, disordered)
+occ.is_decoration                 # True for a valid ordering
+(occ.occupation == 0).sum()       # how many Li sites are empty
+```
+
+Occupations are not checked against the reference's composition (a snapshot with
+all Li sites filled is still a decoration of `{"Li": 0.5}`); compare `occupation`
+with the occupancies yourself if that matters.
+
+For clusters and molecules, see [Molecules](molecules.md#defects-and-disorder).
+
 ## Comparing many pairs: prepare once
 
 Preparing a structure (primitive cell, Niggli reduction, scaling, cached lattice

@@ -1,9 +1,12 @@
 pub mod ablation;
 pub mod batch;
+pub mod cluster;
+pub mod defects;
 pub mod lap;
 pub mod lattice;
 pub mod matcher;
 pub mod molecule;
+pub mod occupancy;
 pub mod primitive;
 pub mod store;
 pub mod structure;

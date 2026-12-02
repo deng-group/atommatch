@@ -2,7 +2,10 @@
 //! helpers. No algorithmic logic.
 
 use crate::ablation::Disabled;
+use crate::cluster::ClusterReference;
+use crate::defects::Reference;
 use crate::molecule::Molecule;
+use crate::occupancy::{Occupation, SiteKinds};
 use crate::store::FormatError;
 use crate::xtal::Xtal;
 use nalgebra::{Matrix3, Vector3};
@@ -66,3 +69,36 @@ pub fn to_mol(s: &RawMol) -> PyResult<Molecule> {
     Ok(Molecule { pos, species: num.to_vec() })
 }
 
+/// A reference: its sites as a structure, the elements allowed on each site and whether
+/// each site may be empty.
+pub type RawReference<'py, S> = (S, Vec<Vec<i32>>, Vec<bool>);
+
+fn site_kinds(n: usize, allowed: Vec<Vec<i32>>, vacancy_ok: Vec<bool>) -> PyResult<SiteKinds> {
+    if allowed.len() != n || vacancy_ok.len() != n {
+        return Err(PyValueError::new_err("one entry of allowed elements and vacancy flag per reference site"));
+    }
+    Ok(SiteKinds { allowed, vacancy_ok })
+}
+
+pub fn to_reference(r: RawReference<RawStruct>) -> PyResult<Reference> {
+    let cell = to_xtal(&r.0)?;
+    let kinds = site_kinds(cell.natoms(), r.1, r.2)?;
+    Ok(Reference { cell, kinds })
+}
+
+pub fn to_cluster_reference(r: RawReference<RawMol>) -> PyResult<ClusterReference> {
+    let m = to_mol(&r.0)?;
+    let kinds = site_kinds(m.pos.len(), r.1, r.2)?;
+    Ok(ClusterReference { pos: m.pos, kinds })
+}
+
+/// Supercell matrix (rows; crystals only), per ideal site its reference site and
+/// position, per atom its ideal site and distance.
+pub type OccupationOut = (Option<[[i32; 3]; 3]>, Vec<usize>, Vec<[f64; 3]>, Vec<Option<usize>>, Vec<f64>);
+
+/// `o` for Python; `supercell` (columns) is given in the rows convention.
+pub fn occupation_out(o: Occupation, supercell: Option<Matrix3<i32>>) -> OccupationOut {
+    let rows = supercell.map(|c| std::array::from_fn(|i| std::array::from_fn(|j| c[(j, i)])));
+    let pos = o.site_pos.iter().map(|v| [v.x, v.y, v.z]).collect();
+    (rows, o.site_ref, pos, o.site_of, o.distance)
+}

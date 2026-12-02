@@ -6,7 +6,12 @@ use crate::structure::{prepare, PrepOptions, Prepared};
 use crate::transform::transformation;
 use crate::xtal::Xtal;
 use numpy::PyArray1;
-use crate::pyconv::{disabled_from, format_err, pairwise, read_file, reduce, to_mol, to_xtal, RawMol, RawStruct};
+use crate::cluster::{cluster_occupation, ClusterParams};
+use crate::defects::occupation;
+use crate::pyconv::{
+    disabled_from, format_err, occupation_out, pairwise, read_file, reduce, to_cluster_reference, to_mol, to_reference, to_xtal,
+    OccupationOut, RawMol, RawReference, RawStruct,
+};
 use crate::store::{self as fmt, Header, Reader, Writer};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -214,6 +219,15 @@ impl CoreMatcher {
                 t.result.max_dist,
             )
         }))
+    }
+
+    /// Which sites of `reference` (a cell that `structure`'s cell is a supercell of) the
+    /// atoms of `structure` occupy; None if no supercell of the reference fits.
+    fn occupation(&self, py: Python<'_>, structure: RawStruct, reference: RawReference<RawStruct>) -> PyResult<Option<OccupationOut>> {
+        let (x, r) = (to_xtal(&structure)?, to_reference(reference)?);
+        let (opt, params) = (self.prep, self.params);
+        let o = py.detach(|| occupation(&x, &r, &opt, &params));
+        Ok(o.map(|o| occupation_out(o.occupation, Some(o.supercell))))
     }
 
     /// Group labels: index of each structure's group representative.
@@ -439,6 +453,15 @@ impl CoreMolMatcher {
         let params = self.params;
         let out = py.detach(|| pairwise(&pa, &pb, |x, y| match_mol(x, y, &params, false).unwrap_or(f64::NAN)));
         Ok(PyArray1::from_vec(py, out))
+    }
+
+    /// Which sites of the reference cluster the atoms of `molecule` occupy after the best
+    /// rigid motion; `stol` is a fraction of the reference's median nearest-neighbour distance.
+    #[pyo3(signature = (molecule, reference, stol=0.3))]
+    fn occupation(&self, py: Python<'_>, molecule: RawMol, reference: RawReference<RawMol>, stol: f64) -> PyResult<Option<OccupationOut>> {
+        let (x, r) = (to_mol(&molecule)?, to_cluster_reference(reference)?);
+        let p = ClusterParams { stol, allow_reflection: self.params.allow_reflection };
+        Ok(py.detach(|| cluster_occupation(&x, &r, &p)).map(|o| occupation_out(o, None)))
     }
 
     fn group(&self, py: Python<'_>, mols: Vec<MIn>) -> PyResult<Vec<usize>> {

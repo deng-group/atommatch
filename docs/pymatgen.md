@@ -18,8 +18,8 @@ whenever you need those, or when speed is not the bottleneck.
 | Distance metric | average lattice | average metric tensor |
 | Reflections | allowed | allowed |
 | Species comparison | `ElementComparator` and others, oxidation states | atomic number, or none (`ignore_species=True`, like `FrameworkComparator`; the primitive cell is then the framework's) |
-| Disorder | supported | not supported |
-| Mappings / transformations | `get_mapping(superset, subset)`: superset index of each subset site; `get_transformation` (needs `primitive_cell=False`) | `get_mapping(a, b)`: index in `b` of each site of `a` (the inverse of pymatgen's for equal sizes); `get_transformation` returns supercell matrix, rotation, translation and mapping, always on the input cells; no subsets |
+| Disorder | supported | only as the reference of `get_occupation` (decorations of a partially occupied structure) |
+| Mappings / transformations | `get_mapping(superset, subset)`: superset index of each subset site; `get_transformation` (needs `primitive_cell=False`) | `get_mapping(a, b)`: index in `b` of each site of `a` (the inverse of pymatgen's for equal sizes); `get_transformation` returns supercell matrix, rotation, translation and mapping, always on the input cells. Subsets: `get_occupation` maps a structure with vacancies, substitutions and interstitials onto a reference (pymatgen: `allow_subset=True`, vacancies only; same mappings in our tests) |
 
 !!! note "Noisy conventional cells"
     The two choose the primitive-cell tolerance differently. pymatgen uses a fixed

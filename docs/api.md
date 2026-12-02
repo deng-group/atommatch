@@ -6,6 +6,8 @@
 
 ::: atommatch.Transformation
 
+::: atommatch.Occupation
+
 ::: atommatch.MoleculeMatcher
 
 ::: atommatch.Index
