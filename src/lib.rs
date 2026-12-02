@@ -8,6 +8,7 @@ pub mod primitive;
 pub mod store;
 pub mod structure;
 pub mod symmetry;
+pub mod xtal;
 
 #[cfg(test)]
 pub(crate) mod testutil;

@@ -1,6 +1,6 @@
 //! Shared fixtures for unit tests.
 
-use crate::structure::Xtal;
+use crate::xtal::Xtal;
 use nalgebra::{Matrix3, Vector3};
 
 /// Deterministic xorshift generator returning floats in [0, 1).

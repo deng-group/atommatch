@@ -328,7 +328,8 @@ pub fn match_prepared(a: &Prepared, b: &Prepared, p: &MatchParams, early_exit: b
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::structure::{prepare, PrepOptions, Symmetry, Xtal};
+    use crate::structure::{prepare, PrepOptions, Symmetry};
+    use crate::xtal::Xtal;
     use crate::symmetry::symmetry;
     use crate::testutil::*;
 

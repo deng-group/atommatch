@@ -6,7 +6,7 @@
 //! 4. Primitive basis = integer HNF of k*(e_i, t_j) divided by k (k = number of translations).
 //! 5. Sites: classes of atoms joined by the translations, averaged.
 
-use crate::structure::{wrap, Xtal};
+use crate::xtal::{wrap, Xtal};
 use moyo::base::Lattice;
 use nalgebra::{Matrix3, Vector3};
 

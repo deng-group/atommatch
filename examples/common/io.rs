@@ -1,4 +1,4 @@
-use _core::structure::Xtal;
+use _core::xtal::Xtal;
 
 pub fn read(path: &str) -> Vec<(String, Xtal, Xtal)> {
     let txt = std::fs::read_to_string(path).unwrap();

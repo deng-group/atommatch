@@ -96,7 +96,8 @@ pub fn candidate_lattices(a: &Prepared, b: &Prepared, p: &MatchParams) -> Vec<Ma
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::structure::{prepare, PrepOptions, Xtal};
+    use crate::structure::{prepare, PrepOptions};
+    use crate::xtal::Xtal;
     use crate::testutil::*;
 
     const OPT: PrepOptions = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3, disabled: Disabled::NONE };

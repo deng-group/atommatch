@@ -1,6 +1,7 @@
 //! Structure container and the per-structure preprocessing done once before matching.
 
 use crate::ablation::{Disabled, Technique};
+use crate::xtal::{wrap, Xtal};
 use moyo::base::{AngleTolerance, Cell, Lattice};
 use moyo::data::Setting;
 use moyo::MoyoDataset;
@@ -9,30 +10,6 @@ use nalgebra::{Matrix3, Vector3};
 /// Composition key: (atomic number, count) sorted by atomic number. Only items with
 /// equal keys are compared.
 pub type Key = Vec<(i32, u32)>;
-
-/// A periodic crystal. `lattice` columns are the lattice vectors (Å).
-#[derive(Clone, Debug)]
-pub struct Xtal {
-    pub lattice: Matrix3<f64>,
-    pub frac: Vec<Vector3<f64>>,
-    pub species: Vec<i32>,
-}
-
-impl Xtal {
-    /// `rows`: lattice vectors as rows, like pymatgen/ASE.
-    pub fn from_rows(rows: [[f64; 3]; 3], frac: Vec<[f64; 3]>, species: Vec<i32>) -> Self {
-        let lattice = Matrix3::from_columns(&[
-            Vector3::from(rows[0]),
-            Vector3::from(rows[1]),
-            Vector3::from(rows[2]),
-        ]);
-        Self { lattice, frac: frac.into_iter().map(Vector3::from).collect(), species }
-    }
-
-    pub fn natoms(&self) -> usize {
-        self.species.len()
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PrepOptions {
@@ -123,11 +100,6 @@ pub fn lattice_points(lattice: &Matrix3<f64>, radius: f64) -> Option<Vec<([i8; 3
     }
     out.sort_by(|a, b| a.1.total_cmp(&b.1));
     Some(out)
-}
-
-#[inline]
-pub fn wrap(x: f64) -> f64 {
-    x - x.floor()
 }
 
 /// Fallback: primitive cell through a full moyo symmetry search (slow, robust).
@@ -258,23 +230,6 @@ mod tests {
     use crate::testutil::*;
 
     const OPT: PrepOptions = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3, disabled: Disabled::NONE };
-
-    #[test]
-    fn from_rows_stores_vectors_as_columns() {
-        let x = Xtal::from_rows([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 10.0]], vec![[0.1, 0.2, 0.3]], vec![1]);
-        assert_eq!(x.lattice.column(0).as_slice(), &[1.0, 2.0, 3.0]);
-        assert_eq!(x.lattice.column(2).as_slice(), &[7.0, 8.0, 10.0]);
-        assert_eq!(x.natoms(), 1);
-    }
-
-    #[test]
-    fn wrap_maps_into_unit_interval() {
-        for v in [-2.25, -1.0, -0.0, 0.0, 0.3, 1.0, 3.75] {
-            let w = wrap(v);
-            assert!((0.0..1.0).contains(&w), "{v} -> {w}");
-            assert!(((v - w) - (v - w).round()).abs() < 1e-12);
-        }
-    }
 
     #[test]
     fn prepare_reduces_scales_and_sorts() {
