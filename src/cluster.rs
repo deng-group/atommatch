@@ -385,7 +385,7 @@ impl Search<'_> {
         }
         let near = self.near(&motion, self.tol2);
         let site_of = assign(&near, self.tol2, &fit);
-        Placement { motion, score: score(&near, &site_of, &fit), site_of }
+        Placement { motion, score: score(&near, &site_of, &fit, self.r.kinds.sites(1)), site_of }
     }
 }
 

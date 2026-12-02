@@ -106,6 +106,8 @@ fn rescaled(p: &Prepared, f: f64) -> Prepared {
 /// structure's (prepared) fractional coordinates, binned for neighbour queries.
 struct Frame {
     m: Matrix3<i32>,
+    /// Number of images of each reference site: the volume ratio of `m`.
+    k: usize,
     ideal: Vec<Vector3<f64>>,
     grid: SiteGrid,
 }
@@ -201,12 +203,12 @@ impl<'a> Search<'a> {
         let refs = &self.cells.1.prepared.frac;
         let ideal: Vec<Vector3<f64>> = refs.iter().flat_map(|f| cosets.iter().map(move |c| minv * (f + c))).collect();
         let grid = SiteGrid::new(&ideal, &self.cells.0.prepared.lattice, self.screen2.sqrt())?;
-        Some(Frame { m: *m, ideal, grid })
+        Some(Frame { m: *m, k: cosets.len(), ideal, grid })
     }
 
     /// How atom `i` (prepared order) on ideal site `e` counts.
-    fn fit(&self, i: usize, e: usize) -> Fit {
-        self.r.kinds.fit(self.cells.1.order[e / self.k], self.x.species[self.cells.0.order[i]])
+    fn fit(&self, f: &Frame, i: usize, e: usize) -> Fit {
+        self.r.kinds.fit(self.cells.1.order[e / f.k], self.x.species[self.cells.0.order[i]])
     }
 
     /// Minimum-image squared distance and fractional displacement of `y - x`.
@@ -233,7 +235,7 @@ impl<'a> Search<'a> {
             let (mut any, mut allowed) = (false, false);
             self.sites_near(f, t, i, self.screen2, |e, _| {
                 any = true;
-                allowed |= !self.fit(i, e).substitution;
+                allowed |= !self.fit(f, i, e).substitution;
             });
             (any, allowed)
         })
@@ -261,8 +263,8 @@ impl<'a> Search<'a> {
         let x = self.atoms()[anchor];
         let mut out = Vec::new();
         for (l, f) in frames.iter().enumerate() {
-            for e in (0..f.ideal.len()).step_by(self.k) {
-                out.push((usize::from(self.fit(anchor, e).substitution), (l, x - f.ideal[e])));
+            for e in (0..f.ideal.len()).step_by(f.k) {
+                out.push((usize::from(self.fit(f, anchor, e).substitution), (l, x - f.ideal[e])));
             }
         }
         out
@@ -281,7 +283,7 @@ impl<'a> Search<'a> {
     /// Assign at the screen radius, then centre the translation on the atoms on sites and
     /// reassign within the tolerance until the assignment is stable.
     fn evaluate(&self, f: &Frame, t0: Vector3<f64>) -> Placement {
-        let fit = |i: usize, e: usize| self.fit(i, e);
+        let fit = |i: usize, e: usize| self.fit(f, i, e);
         let (mut t, mut r2) = (t0, self.screen2);
         let mut last: Option<Vec<Option<usize>>> = None;
         for _ in 0..MAX_REFINE {
@@ -301,15 +303,15 @@ impl<'a> Search<'a> {
         }
         let near = self.near(f, &t, self.tol2);
         let site_of = assign(&near, self.tol2, &fit);
-        Placement { t, score: score(&near, &site_of, &fit), site_of }
+        Placement { t, score: score(&near, &site_of, &fit, self.r.kinds.sites(f.k)), site_of }
     }
 
     /// The placement in the input's terms: input atom and reference site indices, ideal
     /// sites in the input cell's fractional coordinates, ordered by reference site.
-    fn report(&self, Frame { m, ideal, .. }: &Frame, pl: &Placement) -> Option<CrystalOccupation> {
+    fn report(&self, Frame { m, k, ideal, .. }: &Frame, pl: &Placement) -> Option<CrystalOccupation> {
         let (rs, rr) = self.cells;
         let basis = rs.basis.map(f64::from);
-        let site_ref: Vec<usize> = (0..ideal.len()).map(|e| rr.order[e / self.k]).collect();
+        let site_ref: Vec<usize> = (0..ideal.len()).map(|e| rr.order[e / k]).collect();
         let pos: Vec<Vector3<f64>> = ideal.iter().map(|y| (basis * (y + pl.t)).map(wrap)).collect();
         let mut order: Vec<usize> = (0..ideal.len()).collect();
         order.sort_by(|&a, &b| site_ref[a].cmp(&site_ref[b]).then(lex(&pos[a], &pos[b])));

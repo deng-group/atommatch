@@ -40,17 +40,33 @@ impl SiteKinds {
     pub fn fit(&self, site: usize, z: i32) -> Fit {
         Fit { substitution: !self.allows(site, z), optional_site: self.vacancy_ok[site] }
     }
+
+    /// Site counts of `copies` images of every site.
+    pub fn sites(&self, copies: usize) -> Sites {
+        let must = self.vacancy_ok.iter().filter(|&&ok| !ok).count();
+        Sites { must: copies * must, total: copies * self.vacancy_ok.len() }
+    }
 }
 
-/// Quality of an assignment, compared lexicographically: fewest atoms on no site, then
-/// fewest substitutions, then fewest atoms on sites that may be empty (so fewest empty
-/// sites that must be filled), then smallest sum of squared distances.
+/// Quality of a placement, compared lexicographically: fewest atoms on no site, then
+/// fewest substitutions, then fewest empty sites that must be filled (vacancies), then
+/// fewest empty sites, then smallest sum of squared distances. For a given set of ideal
+/// sites, fewer vacancies means fewer atoms on sites that may be empty, which `assign`
+/// minimises; the empty-site counts also compare placements with different site sets.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 pub struct Score {
     pub unmatched: usize,
     pub substituted: usize,
-    pub on_optional: usize,
+    pub vacancies: usize,
+    pub empty: usize,
     pub sum_d2: f64,
+}
+
+/// Numbers of ideal sites: those that must be filled, and all of them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sites {
+    pub must: usize,
+    pub total: usize,
 }
 
 /// Per atom, its candidate sites (within the matching radius) with squared distances.
@@ -153,21 +169,22 @@ fn assign_component(near: &Near, atoms: &[usize], cost: &impl Fn(usize, usize, f
     }
 }
 
-/// Score of `site_of` (see `assign`).
-pub fn score(near: &Near, site_of: &[Option<usize>], fit: &impl Fn(usize, usize) -> Fit) -> Score {
-    let mut sc = Score { unmatched: 0, substituted: 0, on_optional: 0, sum_d2: 0.0 };
+/// Score of `site_of` (see `assign`) over the ideal sites counted by `sites`.
+pub fn score(near: &Near, site_of: &[Option<usize>], fit: &impl Fn(usize, usize) -> Fit, sites: Sites) -> Score {
+    let (mut unmatched, mut substituted, mut must_filled, mut sum_d2) = (0, 0, 0, 0.0);
     for (i, s) in site_of.iter().enumerate() {
         match s {
-            None => sc.unmatched += 1,
+            None => unmatched += 1,
             Some(j) => {
                 let f = fit(i, *j);
-                sc.substituted += usize::from(f.substitution);
-                sc.on_optional += usize::from(f.optional_site);
-                sc.sum_d2 += near[i].iter().find(|x| x.0 == *j).map_or(0.0, |x| x.1);
+                substituted += usize::from(f.substitution);
+                must_filled += usize::from(!f.optional_site);
+                sum_d2 += near[i].iter().find(|x| x.0 == *j).map_or(0.0, |x| x.1);
             }
         }
     }
-    sc
+    let filled = site_of.len() - unmatched;
+    Score { unmatched, substituted, vacancies: sites.must - must_filled, empty: sites.total - filled, sum_d2 }
 }
 
 /// Fraction of a structure's atoms that must sit on reference sites for the reference to
@@ -324,6 +341,9 @@ mod tests {
     use super::*;
     use crate::testutil::Rng;
 
+    /// Enough sites for every random problem below (only differences of counts matter).
+    const SITES: Sites = Sites { must: 100, total: 100 };
+
     /// Random candidate lists: `n` atoms, `m` sites, each atom near a few sites.
     fn random_near(rng: &mut Rng, n: usize, m: usize) -> Near {
         (0..n)
@@ -343,7 +363,7 @@ mod tests {
     fn brute(near: &Near, wrong: &impl Fn(usize, usize) -> Fit) -> Score {
         fn rec(near: &Near, wrong: &dyn Fn(usize, usize) -> Fit, i: usize, used: &mut Vec<usize>, cur: &mut Vec<Option<usize>>, best: &mut Option<Score>) {
             if i == near.len() {
-                let s = score(near, cur, &wrong);
+                let s = score(near, cur, &wrong, SITES);
                 if best.is_none_or(|b| s < b) {
                     *best = Some(s);
                 }
@@ -378,8 +398,8 @@ mod tests {
             let mut used: Vec<usize> = site_of.iter().flatten().copied().collect();
             used.sort_unstable();
             assert!(used.windows(2).all(|w| w[0] != w[1]), "a site used twice");
-            let (got, want) = (score(&near, &site_of, &wrong), brute(&near, &wrong));
-            assert_eq!((got.unmatched, got.substituted, got.on_optional), (want.unmatched, want.substituted, want.on_optional), "trial {trial}");
+            let (got, want) = (score(&near, &site_of, &wrong, SITES), brute(&near, &wrong));
+            assert_eq!((got.unmatched, got.substituted, got.vacancies), (want.unmatched, want.substituted, want.vacancies), "trial {trial}");
             assert!((got.sum_d2 - want.sum_d2).abs() < 1e-9, "trial {trial}");
         }
     }
@@ -402,7 +422,7 @@ mod tests {
         // u + s >= bad; it can beat or tie a best score iff some reachable (u, s) is <= it.
         for (off, extra, u, s) in (0..81).map(|c| (c / 27, c / 9 % 3, c / 3 % 3, c % 3)) {
             let b = Bound { off, bad: off + extra };
-            let best = Score { unmatched: u, substituted: s, on_optional: 0, sum_d2: 0.0 };
+            let best = Score { unmatched: u, substituted: s, vacancies: 0, empty: 0, sum_d2: 0.0 };
             let reachable = (0..6).flat_map(|uu| (0..6).map(move |ss| (uu, ss))).filter(|&(uu, ss)| uu >= b.off && uu + ss >= b.bad);
             let beats = reachable.clone().any(|(uu, ss)| (uu, ss) <= (u, s));
             assert_eq!(b.can_beat(&best), beats, "{b:?} vs ({u}, {s})");
@@ -411,7 +431,7 @@ mod tests {
 
     #[test]
     fn acceptance_needs_half_the_atoms_on_sites() {
-        let s = |unmatched| Score { unmatched, substituted: 0, on_optional: 0, sum_d2: 0.0 };
+        let s = |unmatched| Score { unmatched, substituted: 0, vacancies: 0, empty: 0, sum_d2: 0.0 };
         assert!(accepted(&s(2), 4) && !accepted(&s(3), 4) && !accepted(&s(0), 0));
     }
 }
