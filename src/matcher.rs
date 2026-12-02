@@ -6,6 +6,7 @@ pub use crate::lattice::MatchParams;
 use crate::lattice::candidate_lattices;
 use crate::structure::Prepared;
 use crate::symmetry::distinct_lattices;
+use crate::xtal::shifts;
 use nalgebra::{Matrix3, Vector3};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,6 +16,11 @@ pub struct MatchResult {
     /// Largest site displacement, in units of (V/N)^(1/3).
     pub max_dist: f64,
 }
+
+/// Cost added to pairs outside the screen. It exceeds any squared distance inside the
+/// screen, so the assignment uses such a pair only when no permutation avoids it (and the
+/// translation is then rejected).
+const OUTSIDE_SCREEN: f64 = 1e6;
 
 /// Minimum-image squared distance of fractional displacement `df` under basis `u`.
 /// Starts from rounding and only scans neighbour images when the rounded image is
@@ -26,19 +32,12 @@ fn min_image(df: &Vector3<f64>, u: &Matrix3<f64>, screen2: f64, exact: bool) -> 
     let mut best = c.norm_squared();
     let mut best_r = r;
     if !exact && best > screen2 {
-        for i in -1..=1 {
-            for j in -1..=1 {
-                for k in -1..=1 {
-                    if i == 0 && j == 0 && k == 0 {
-                        continue;
-                    }
-                    let rr = r + Vector3::new(i as f64, j as f64, k as f64);
-                    let d = (u * rr).norm_squared();
-                    if d < best {
-                        best = d;
-                        best_r = rr;
-                    }
-                }
+        // The zero shift reproduces `best` and is never taken (strict <).
+        for rr in shifts(1).map(|s| r + s) {
+            let d = (u * rr).norm_squared();
+            if d < best {
+                best = d;
+                best_r = rr;
             }
         }
     }
@@ -130,26 +129,7 @@ impl Frame<'_> {
         for &g in order {
             let (_, s, e) = self.a.groups[g];
             let m = e - s;
-            sc.cost.clear();
-            sc.cost.resize(m * m, 0.0);
-            sc.col_ok.clear();
-            sc.col_ok.resize(m, false);
-            for i in 0..m {
-                let fa = self.a.frac[s + i];
-                let mut row_ok = false;
-                for j in 0..m {
-                    let df = self.bf[s + j] + t - fa;
-                    let (d2, _) = min_image(&df, &self.u, self.screen2, self.exact);
-                    let ok = d2 <= self.screen2;
-                    row_ok |= ok;
-                    sc.col_ok[j] |= ok;
-                    sc.cost[i * m + j] = if ok { d2 } else { 1e6 + d2 };
-                }
-                if !row_ok {
-                    return false;
-                }
-            }
-            if sc.col_ok.iter().any(|&c| !c) {
+            if !self.screened_costs(t, s, m, sc) {
                 return false;
             }
             optimal_assignment(&sc.cost, m, &mut sc.asg, &mut sc.seen, self.disabled);
@@ -161,6 +141,31 @@ impl Frame<'_> {
             }
         }
         true
+    }
+
+    /// Costs of the species group at sites `s..s + m` into `sc.cost`. Returns false as soon
+    /// as some A site, or in the end some B site, has no partner within `screen2`.
+    fn screened_costs(&self, t: &Vector3<f64>, s: usize, m: usize, sc: &mut Scratch) -> bool {
+        sc.cost.clear();
+        sc.cost.resize(m * m, 0.0);
+        sc.col_ok.clear();
+        sc.col_ok.resize(m, false);
+        for i in 0..m {
+            let fa = self.a.frac[s + i];
+            let mut row_ok = false;
+            for j in 0..m {
+                let df = self.bf[s + j] + t - fa;
+                let (d2, _) = min_image(&df, &self.u, self.screen2, self.exact);
+                let ok = d2 <= self.screen2;
+                row_ok |= ok;
+                sc.col_ok[j] |= ok;
+                sc.cost[i * m + j] = if ok { d2 } else { OUTSIDE_SCREEN + d2 };
+            }
+            if !row_ok {
+                return false;
+            }
+        }
+        sc.col_ok.iter().all(|&c| c)
     }
 
     /// Given the assignment in `sc.perm`, refine the translation to the mean displacement
@@ -281,7 +286,7 @@ impl<'a> Pair<'a> {
                     found = Some(res);
                     break;
                 }
-                if best.map_or(true, |b| res.rms < b.rms) {
+                if best.is_none_or(|b| res.rms < b.rms) {
                     *best = Some(res);
                 }
             }
@@ -361,18 +366,14 @@ mod tests {
                 let noise = [0.0, 0.05, 0.15, 0.3, 0.5, 0.8][k];
                 others.push(prepare(&disguise(x, &unimodular(k), &mut rng, noise), &OPT));
             }
-            for b in &others {
-                for early in [true, false] {
-                    let r = match_prepared(&a, b, &P, early);
-                    let r0 = match_prepared(&a0, b, &P, early);
-                    assert_eq!(r.is_some(), r0.is_some());
-                    if let (Some(r), Some(r0)) = (r, r0) {
-                        if !early {
-                            assert!((r.rms - r0.rms).abs() < 1e-9, "{} vs {}", r.rms, r0.rms);
-                        }
-                    }
-                    checked += 1;
+            for (b, early) in others.iter().flat_map(|b| [(b, true), (b, false)]) {
+                let r = match_prepared(&a, b, &P, early);
+                let r0 = match_prepared(&a0, b, &P, early);
+                assert_eq!(r.is_some(), r0.is_some());
+                if let (Some(r), Some(r0), false) = (r, r0, early) {
+                    assert!((r.rms - r0.rms).abs() < 1e-9, "{} vs {}", r.rms, r0.rms);
                 }
+                checked += 1;
             }
         }
         assert_eq!(checked, 42);
@@ -385,15 +386,7 @@ mod tests {
         for _ in 0..500 {
             let df = rng.vec() * 6.0;
             let (d2, r) = min_image(&df, &red, 0.0, false); // screen 0: always scan neighbours
-            let mut brute = f64::INFINITY;
-            for i in -3..=3 {
-                for j in -3..=3 {
-                    for k in -3..=3 {
-                        let v = df + Vector3::new(i as f64, j as f64, k as f64);
-                        brute = brute.min((red * v).norm_squared());
-                    }
-                }
-            }
+            let brute = shifts(3).map(|s| (red * (df + s)).norm_squared()).fold(f64::INFINITY, f64::min);
             assert!((d2 - brute).abs() < 1e-9, "{d2} vs {brute}");
             assert!(((red * r).norm_squared() - d2).abs() < 1e-9);
             assert!((r - df).iter().all(|e| (e - e.round()).abs() < 1e-9), "image differs by a lattice vector");

@@ -27,6 +27,9 @@ fn angle_deg(u: &Vector3<f64>, v: &Vector3<f64>) -> f64 {
     c.clamp(-1.0, 1.0).acos().to_degrees()
 }
 
+/// A lattice vector of B: integer coefficients, Cartesian vector, length.
+type Candidate = (Vector3<i32>, Vector3<f64>, f64);
+
 /// Integer supercell matrices M (columns) such that `b.lattice * M` matches `a.lattice`
 /// within the length/angle tolerances and |det M| == 1.
 pub fn candidate_lattices(a: &Prepared, b: &Prepared, p: &MatchParams) -> Vec<Matrix3<i32>> {
@@ -51,8 +54,8 @@ pub fn candidate_lattices(a: &Prepared, b: &Prepared, p: &MatchParams) -> Vec<Ma
         &enumerated
     };
 
-    // (integer coeffs, vector, length) per target length
-    let mut cands: [Vec<(Vector3<i32>, Vector3<f64>, f64)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    // Per target length: (integer coeffs, vector, length).
+    let mut cands: [Vec<Candidate>; 3] = [Vec::new(), Vec::new(), Vec::new()];
     for d in 0..3 {
         let (lo, hi) = (la[d] * (1.0 - p.ltol), la[d] * (1.0 + p.ltol));
         let start = points.partition_point(|q| q.1 < lo);

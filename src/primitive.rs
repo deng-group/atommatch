@@ -16,36 +16,35 @@ pub enum Primitive {
     Failed,
 }
 
-struct CellList {
+/// Atoms binned by fractional position, for nearest same-species lookups.
+struct CellList<'a> {
+    lat: &'a Matrix3<f64>,
+    frac: &'a [Vector3<f64>],
+    species: &'a [i32],
     dims: [usize; 3],
     cells: Vec<Vec<usize>>,
 }
 
-impl CellList {
-    fn new(frac: &[Vector3<f64>], lattice: &Matrix3<f64>, symprec: f64) -> Option<Self> {
-        let recip = lattice.try_inverse()?;
+impl<'a> CellList<'a> {
+    /// Cells at least `width` (Å) across.
+    fn new(lat: &'a Matrix3<f64>, frac: &'a [Vector3<f64>], species: &'a [i32], width: f64) -> Option<Self> {
+        let recip = lat.try_inverse()?;
         let target = (frac.len() as f64).cbrt().ceil().max(1.0) as usize;
-        let mut dims = [1usize; 3];
-        for i in 0..3 {
-            // slab width (1/g)/|recip_i| must stay >= symprec
-            let gmax = (1.0 / (symprec * recip.row(i).norm())).floor().max(1.0) as usize;
-            dims[i] = gmax.min(target.max(1)).max(1);
-        }
+        // slab width (1/g)/|recip_i| must stay >= width
+        let dims: [usize; 3] = std::array::from_fn(|i| {
+            let gmax = (1.0 / (width * recip.row(i).norm())).floor().max(1.0) as usize;
+            gmax.min(target.max(1)).max(1)
+        });
         let mut cells = vec![Vec::new(); dims[0] * dims[1] * dims[2]];
         for (a, f) in frac.iter().enumerate() {
-            let id = Self::index(&dims, f);
-            cells[id].push(a);
+            cells[Self::index(&dims, f)].push(a);
         }
-        Some(Self { dims, cells })
+        Some(Self { lat, frac, species, dims, cells })
     }
 
     #[inline]
     fn coord(dims: &[usize; 3], f: &Vector3<f64>) -> [usize; 3] {
-        let mut c = [0usize; 3];
-        for i in 0..3 {
-            c[i] = ((wrap(f[i]) * dims[i] as f64) as usize).min(dims[i] - 1);
-        }
-        c
+        std::array::from_fn(|i| ((wrap(f[i]) * dims[i] as f64) as usize).min(dims[i] - 1))
     }
 
     #[inline]
@@ -54,18 +53,10 @@ impl CellList {
         (c[0] * dims[1] + c[1]) * dims[2] + c[2]
     }
 
-    /// Nearest atom of `species` within `tol2` (squared Cartesian) of fractional position `p`.
-    fn find(
-        &self,
-        p: &Vector3<f64>,
-        sp: i32,
-        frac: &[Vector3<f64>],
-        species: &[i32],
-        lat: &Matrix3<f64>,
-        tol2: f64,
-    ) -> Option<usize> {
+    /// Ids of the cell holding `p` and its neighbours, each once (axes with < 3 cells
+    /// are visited once per cell). Returns the ids and how many are valid.
+    fn neighbour_cells(&self, p: &Vector3<f64>) -> ([usize; 27], usize) {
         let c = Self::coord(&self.dims, p);
-        // neighbour offsets per axis without allocating (axes with < 3 cells: visit each once)
         let offs = |c: usize, n: usize| -> ([usize; 3], usize) {
             if n >= 3 {
                 ([c, (c + n - 1) % n, (c + 1) % n], 3)
@@ -73,33 +64,52 @@ impl CellList {
                 ([0, 1, 0], n)
             }
         };
-        let mut best: (Option<usize>, f64) = (None, tol2);
         let (o0, n0) = offs(c[0], self.dims[0]);
         let (o1, n1) = offs(c[1], self.dims[1]);
         let (o2, n2) = offs(c[2], self.dims[2]);
+        let mut ids = [0; 27];
+        let mut m = 0;
         for &i in &o0[..n0] {
             for &j in &o1[..n1] {
                 for &k in &o2[..n2] {
-                    let id = (i * self.dims[1] + j) * self.dims[2] + k;
-                    for &a in &self.cells[id] {
-                        if species[a] != sp {
-                            continue;
-                        }
-                        let df = (frac[a] - p).map(|e| e - e.round());
-                        let d2 = (lat * df).norm_squared();
-                        if d2 <= tol2 / 16.0 {
-                            // Within tol/4: a nearer same-species atom would have to sit within
-                            // tol/2 of this one, which the bijection check rejects anyway.
-                            return Some(a);
-                        }
-                        if d2 <= best.1 {
-                            best = (Some(a), d2);
-                        }
-                    }
+                    ids[m] = (i * self.dims[1] + j) * self.dims[2] + k;
+                    m += 1;
                 }
             }
         }
+        (ids, m)
+    }
+
+    /// Nearest atom of species `sp` within `tol2` (squared Cartesian) of fractional position `p`.
+    fn find(&self, p: &Vector3<f64>, sp: i32, tol2: f64) -> Option<usize> {
+        let (ids, m) = self.neighbour_cells(p);
+        let mut best: (Option<usize>, f64) = (None, tol2);
+        for &a in ids[..m].iter().flat_map(|&id| &self.cells[id]) {
+            if self.species[a] != sp {
+                continue;
+            }
+            let df = (self.frac[a] - p).map(|e| e - e.round());
+            let d2 = (self.lat * df).norm_squared();
+            if d2 <= tol2 / 16.0 {
+                // Within tol/4: a nearer same-species atom would have to sit within
+                // tol/2 of this one, which the bijection check rejects anyway.
+                return Some(a);
+            }
+            if d2 <= best.1 {
+                best = (Some(a), d2);
+            }
+        }
         best.0
+    }
+
+    /// Site permutation induced by translation `t`, if every atom lands within `tol2` of
+    /// an atom of its species and the map is a bijection.
+    fn map_all(&self, t: &Vector3<f64>, tol2: f64) -> Option<Vec<usize>> {
+        let perm: Vec<usize> =
+            self.frac.iter().zip(self.species).map(|(f, &sp)| self.find(&(f + t), sp, tol2)).collect::<Option<_>>()?;
+        // A translation must be a bijection on sites; otherwise the tolerance is ambiguous.
+        let mut seen = vec![false; perm.len()];
+        perm.iter().all(|&j| !std::mem::replace(&mut seen[j], true)).then_some(perm)
     }
 }
 
@@ -112,20 +122,7 @@ fn lattice_basis(mut rows: Vec<[i64; 3]>) -> Option<Matrix3<i64>> {
             let best = (pivot..rows.len()).filter(|&r| rows[r][col] != 0).min_by_key(|&r| rows[r][col].abs());
             let Some(b) = best else { break };
             rows.swap(pivot, b);
-            let pv = rows[pivot][col];
-            let mut done = true;
-            for r in pivot + 1..rows.len() {
-                let q = rows[r][col].div_euclid(pv);
-                if q != 0 {
-                    for c in 0..3 {
-                        rows[r][c] -= q * rows[pivot][c];
-                    }
-                }
-                if rows[r][col] != 0 {
-                    done = false;
-                }
-            }
-            if done {
+            if reduce_below(&mut rows, pivot, col) {
                 break;
             }
         }
@@ -139,142 +136,150 @@ fn lattice_basis(mut rows: Vec<[i64; 3]>) -> Option<Matrix3<i64>> {
     Some(Matrix3::from_fn(|r, c| rows[r][c]))
 }
 
-fn map_all(
-    t: &Vector3<f64>,
-    cl: &CellList,
-    frac: &[Vector3<f64>],
-    species: &[i32],
-    lat: &Matrix3<f64>,
-    tol2: f64,
-) -> Option<Vec<usize>> {
-    let perm: Vec<usize> = frac
-        .iter()
-        .zip(species)
-        .map(|(f, &sp)| cl.find(&(f + t), sp, frac, species, lat, tol2))
-        .collect::<Option<_>>()?;
-    // A translation must be a bijection on sites; otherwise the tolerance is ambiguous.
-    let mut seen = vec![false; perm.len()];
-    perm.iter().all(|&j| !std::mem::replace(&mut seen[j], true)).then_some(perm)
+/// Subtract multiples of row `pivot` from the rows below it so that their entries in
+/// `col` lie in `0..|pivot entry|`. Returns true when all of them are zero.
+fn reduce_below(rows: &mut [[i64; 3]], pivot: usize, col: usize) -> bool {
+    let (top, below) = rows.split_at_mut(pivot + 1);
+    let pr = top[pivot];
+    let mut done = true;
+    for row in below {
+        let q = row[col].div_euclid(pr[col]);
+        for (x, y) in row.iter_mut().zip(pr) {
+            *x -= q * y;
+        }
+        done &= row[col] == 0;
+    }
+    done
 }
 
-pub fn find(x: &Xtal, symprec: f64) -> Primitive {
-    let n = x.natoms();
-    if n <= 1 {
-        return Primitive::AlreadyPrimitive;
-    }
-    // Reduce first: makes rounding a reliable minimum image and the cell list compact.
-    let (lat, frac): (Matrix3<f64>, Vec<Vector3<f64>>) = match (Lattice { basis: x.lattice }).niggli_reduce() {
-        Ok((red, t)) => match t.map(|e| e as f64).try_inverse() {
-            Some(tinv) => (red.basis, x.frac.iter().map(|f| (tinv * f).map(wrap)).collect()),
-            None => return Primitive::Failed,
-        },
-        Err(_) => return Primitive::Failed,
-    };
-    let species = &x.species;
-    let tol2 = symprec * symprec;
-    let Some(cl) = CellList::new(&frac, &lat, 2.0 * symprec) else { return Primitive::Failed };
+/// A pure translation: fractional vector and the site permutation it induces.
+type Translation = (Vector3<f64>, Vec<usize>);
 
-    // Rarest species: fewest candidate translations.
-    let mut counts: std::collections::HashMap<i32, usize> = Default::default();
-    for &s in species {
-        *counts.entry(s).or_default() += 1;
+/// Mean-displacement refinement of translation `t` given the site permutation it induces.
+fn refine(frac: &[Vector3<f64>], t: &Vector3<f64>, perm: &[usize]) -> Vector3<f64> {
+    let mut acc = Vector3::zeros();
+    for (f, &b) in frac.iter().zip(perm) {
+        let d = frac[b] - f - t;
+        acc += d.map(|e| e - e.round());
     }
-    let (&smin, &cmin) = counts.iter().min_by_key(|(s, c)| (**c, **s)).unwrap();
-    if cmin == 1 {
-        return Primitive::AlreadyPrimitive;
-    }
-    let anchor = species.iter().position(|&s| s == smin).unwrap();
+    t + acc / frac.len() as f64
+}
 
-    // Translations found so far (closed under composition), excluding identity.
-    // covered[j]: anchor -> j is already a known translation, so candidate j is skipped.
-    let mut trans: Vec<(Vector3<f64>, Vec<usize>)> = Vec::new();
-    let mut gens: Vec<usize> = Vec::new();
-    let mut covered = vec![false; n];
-    covered[anchor] = true;
-    let refine = |t: &Vector3<f64>, perm: &[usize]| -> Vector3<f64> {
-        let mut acc = Vector3::zeros();
-        for a in 0..n {
-            let d = frac[perm[a]] - frac[a] - t;
-            acc += d.map(|e| e - e.round());
+/// Translations found so far, closed under composition, excluding identity.
+struct Group<'a> {
+    frac: &'a [Vector3<f64>],
+    anchor: usize,
+    trans: Vec<Translation>,
+    /// Indices into `trans` of the generators found by search.
+    gens: Vec<usize>,
+    /// `covered[j]`: anchor -> j is already a known translation.
+    covered: Vec<bool>,
+}
+
+impl<'a> Group<'a> {
+    fn new(frac: &'a [Vector3<f64>], anchor: usize) -> Self {
+        let mut covered = vec![false; frac.len()];
+        covered[anchor] = true;
+        Self { frac, anchor, trans: Vec::new(), gens: Vec::new(), covered }
+    }
+
+    /// Add a new generator and close the group by composing permutations (no neighbour search).
+    fn add_generator(&mut self, t: Vector3<f64>, perm: Vec<usize>) {
+        self.gens.push(self.trans.len());
+        self.push(t, perm);
+        let gens = std::mem::take(&mut self.gens);
+        let mut queue = vec![self.trans.len() - 1];
+        while let Some(e) = queue.pop() {
+            for &g in &gens {
+                let perm: Vec<usize> = self.trans[e].1.iter().map(|&b| self.trans[g].1[b]).collect();
+                if self.covered[perm[self.anchor]] {
+                    continue;
+                }
+                let t = refine(self.frac, &(self.trans[e].0 + self.trans[g].0), &perm);
+                self.push(t, perm);
+                queue.push(self.trans.len() - 1);
+            }
         }
-        t + acc / n as f64
-    };
-    for j in 0..n {
-        if covered[j] || species[j] != smin {
+        self.gens = gens;
+    }
+
+    fn push(&mut self, t: Vector3<f64>, perm: Vec<usize>) {
+        self.covered[perm[self.anchor]] = true;
+        self.trans.push((t, perm));
+    }
+}
+
+/// All pure translations of the structure, found from the anchor site (of the rarest species).
+fn translations(cl: &CellList, anchor: usize, tol2: f64) -> Vec<Translation> {
+    let (frac, species) = (cl.frac, cl.species);
+    let mut group = Group::new(frac, anchor);
+    for j in 0..frac.len() {
+        if group.covered[j] || species[j] != species[anchor] {
             continue;
         }
         let t = (frac[j] - frac[anchor]).map(|e| e - e.round());
-        if (lat * t).norm_squared() <= tol2 {
+        if (cl.lat * t).norm_squared() <= tol2 {
             continue; // overlapping duplicate, not a translation
         }
         // Screen at 2*symprec (the anchor's own error shifts every image), refine the
         // translation to the mean displacement, then verify at symprec.
-        let Some(perm) = map_all(&t, &cl, &frac, species, &lat, 4.0 * tol2) else { continue };
-        let t = refine(&t, &perm);
-        let Some(perm) = map_all(&t, &cl, &frac, species, &lat, tol2) else { continue };
-        // New generator: close the group by composing permutations (no neighbour search).
-        gens.push(trans.len());
-        covered[perm[anchor]] = true;
-        trans.push((t, perm));
-        let mut queue = vec![trans.len() - 1];
-        while let Some(e) = queue.pop() {
-            for gi in 0..gens.len() {
-                let g = gens[gi];
-                let perm: Vec<usize> = (0..n).map(|a| trans[g].1[trans[e].1[a]]).collect();
-                let key = perm[anchor];
-                if covered[key] {
-                    continue;
-                }
-                let t = refine(&(trans[e].0 + trans[g].0), &perm);
-                covered[key] = true;
-                trans.push((t, perm));
-                queue.push(trans.len() - 1);
-            }
-        }
+        let Some(perm) = cl.map_all(&t, 4.0 * tol2) else { continue };
+        let t = refine(frac, &t, &perm);
+        let Some(perm) = cl.map_all(&t, tol2) else { continue };
+        group.add_generator(t, perm);
     }
     // Composition can wrap back onto the identity; drop such elements.
+    let mut trans = group.trans;
     trans.retain(|(_, perm)| perm[anchor] != anchor);
-    if trans.is_empty() {
-        return Primitive::AlreadyPrimitive;
-    }
-    let k = trans.len() + 1;
-    if n % k != 0 {
-        return Primitive::Failed;
-    }
+    trans
+}
 
-    // Primitive basis from integer generators k*e_i and k*t.
+/// First site of the rarest species (fewest candidate translations); None if that
+/// species occurs once, so that no translation is possible.
+fn anchor_site(species: &[i32]) -> Option<usize> {
+    let mut counts: std::collections::HashMap<i32, usize> = Default::default();
+    for &s in species {
+        *counts.entry(s).or_default() += 1;
+    }
+    let (&smin, &cmin) = counts.iter().min_by_key(|(s, c)| (**c, **s))?;
+    (cmin > 1).then(|| species.iter().position(|&s| s == smin).unwrap())
+}
+
+/// Primitive vectors (columns, in input-fractional coordinates) spanned by the unit
+/// vectors and `k - 1` translations: integer basis of k*e_i and k*t, divided by k.
+fn primitive_basis(trans: &[Translation], k: usize) -> Option<Matrix3<f64>> {
     let kf = k as f64;
     let mut rows: Vec<[i64; 3]> = vec![[k as i64, 0, 0], [0, k as i64, 0], [0, 0, k as i64]];
-    for (t, _) in &trans {
+    for (t, _) in trans {
         let s = t.map(wrap) * kf;
         let r = s.map(|e| e.round());
         if (s - r).abs().max() > 0.25 {
-            return Primitive::Failed;
+            return None;
         }
         rows.push([r[0] as i64, r[1] as i64, r[2] as i64]);
     }
-    let Some(h) = lattice_basis(rows) else { return Primitive::Failed };
+    let h = lattice_basis(rows)?;
     let det = h.map(|e| e as f64).determinant().abs().round() as usize;
-    if det != k * k {
-        return Primitive::Failed;
-    }
-    // rows of h / k are the primitive vectors in input-fractional coordinates
-    let p = h.map(|e| e as f64).transpose() / kf; // columns = primitive vectors
-    let Some(pinv) = p.try_inverse() else { return Primitive::Failed };
-    let plat = lat * p;
+    (det == k * k).then(|| h.map(|e| e as f64).transpose() / kf)
+}
 
-    // Classes of atoms under the translation group (union-find).
-    let mut parent: Vec<usize> = (0..n).collect();
-    fn root(p: &mut [usize], mut a: usize) -> usize {
-        while p[a] != a {
-            p[a] = p[p[a]];
-            a = p[a];
-        }
-        a
+fn root(p: &mut [usize], mut a: usize) -> usize {
+    while p[a] != a {
+        p[a] = p[p[a]];
+        a = p[a];
     }
-    for (_, perm) in &trans {
-        for a in 0..n {
-            let (ra, rb) = (root(&mut parent, a), root(&mut parent, perm[a]));
+    a
+}
+
+/// Primitive sites: classes of atoms joined by the translations (union-find), each
+/// averaged in primitive fractional coordinates (`pinv` maps input to primitive).
+/// None unless every class has exactly `k` atoms.
+fn merge_sites(trans: &[Translation], frac: &[Vector3<f64>], species: &[i32], pinv: &Matrix3<f64>, k: usize) -> Option<(Vec<Vector3<f64>>, Vec<i32>)> {
+    let n = frac.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    for (_, perm) in trans {
+        for (a, &b) in perm.iter().enumerate() {
+            let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
             if ra != rb {
                 parent[ra.max(rb)] = ra.min(rb);
             }
@@ -302,16 +307,49 @@ pub fn find(x: &Xtal, symprec: f64) -> Primitive {
         }
     }
     if acc.len() != nprim || cnt.iter().any(|&c| c != k) {
-        return Primitive::Failed;
+        return None;
     }
     let pfrac = acc.iter().zip(&cnt).map(|(a, &c)| (a / c as f64).map(wrap)).collect();
-    Primitive::Reduced(Xtal { lattice: plat, frac: pfrac, species: psp })
+    Some((pfrac, psp))
+}
+
+/// Input cell Niggli-reduced, with fractional coordinates wrapped into it.
+fn niggli(x: &Xtal) -> Option<(Matrix3<f64>, Vec<Vector3<f64>>)> {
+    let (red, t) = (Lattice { basis: x.lattice }).niggli_reduce().ok()?;
+    let tinv = t.map(|e| e as f64).try_inverse()?;
+    Some((red.basis, x.frac.iter().map(|f| (tinv * f).map(wrap)).collect()))
+}
+
+pub fn find(x: &Xtal, symprec: f64) -> Primitive {
+    let n = x.natoms();
+    if n <= 1 {
+        return Primitive::AlreadyPrimitive;
+    }
+    // Reduce first: makes rounding a reliable minimum image and the cell list compact.
+    let Some((lat, frac)) = niggli(x) else { return Primitive::Failed };
+    let Some(cl) = CellList::new(&lat, &frac, &x.species, 2.0 * symprec) else { return Primitive::Failed };
+    let Some(anchor) = anchor_site(&x.species) else { return Primitive::AlreadyPrimitive };
+    let trans = translations(&cl, anchor, symprec * symprec);
+    if trans.is_empty() {
+        return Primitive::AlreadyPrimitive;
+    }
+    let k = trans.len() + 1;
+    if !n.is_multiple_of(k) {
+        return Primitive::Failed;
+    }
+    let Some(p) = primitive_basis(&trans, k) else { return Primitive::Failed };
+    let Some(pinv) = p.try_inverse() else { return Primitive::Failed };
+    match merge_sites(&trans, &frac, &x.species, &pinv, k) {
+        Some((pfrac, psp)) => Primitive::Reduced(Xtal { lattice: lat * p, frac: pfrac, species: psp }),
+        None => Primitive::Failed,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutil::{random_xtal, Rng};
+    use crate::xtal::shifts;
 
     fn supercell(x: &Xtal, m: &Matrix3<f64>, noise: f64, rng: &mut Rng) -> Xtal {
         let lat = x.lattice * m;
@@ -321,16 +359,12 @@ mod tests {
         let mut frac = vec![];
         let mut species = vec![];
         for (f, &s) in x.frac.iter().zip(&x.species) {
-            for i in -r..=r {
-                for j in -r..=r {
-                    for k in -r..=r {
-                        let y = minv * (f + Vector3::new(i as f64, j as f64, k as f64));
-                        if y.iter().all(|&e| (-1e-9..1.0 - 1e-9).contains(&e)) {
-                            let jitter = Vector3::new(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5) * (2.0 * noise);
-                            frac.push(y + minv * (x.lattice.try_inverse().unwrap() * jitter));
-                            species.push(s);
-                        }
-                    }
+            for d in shifts(r) {
+                let y = minv * (f + d);
+                if y.iter().all(|&e| (-1e-9..1.0 - 1e-9).contains(&e)) {
+                    let jitter = Vector3::new(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5) * (2.0 * noise);
+                    frac.push(y + minv * (x.lattice.try_inverse().unwrap() * jitter));
+                    species.push(s);
                 }
             }
         }

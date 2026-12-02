@@ -168,6 +168,7 @@ fn pairwise<T: Sync, R: Send, F: Fn(&T, &T) -> R + Sync>(a: &[T], b: &[T], f: F)
 impl CoreMatcher {
     #[new]
     #[pyo3(signature = (ltol=0.2, stol=0.3, angle_tol=5.0, primitive_cell=true, scale=true, symprec=None, disable=Vec::new()))]
+    #[allow(clippy::too_many_arguments)] // reason: one argument per keyword of the Python constructor
     fn new(
         ltol: f64,
         stol: f64,

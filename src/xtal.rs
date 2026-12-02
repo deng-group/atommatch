@@ -32,6 +32,12 @@ pub fn wrap(x: f64) -> f64 {
     x - x.floor()
 }
 
+/// Integer lattice shifts with every component in `-r..=r`, last axis fastest.
+pub fn shifts(r: i32) -> impl Iterator<Item = Vector3<f64>> {
+    let w = 2 * r + 1;
+    (0..w * w * w).map(move |c| Vector3::new((c / (w * w) - r) as f64, (c / w % w - r) as f64, (c % w - r) as f64))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -51,5 +57,15 @@ mod tests {
             assert!((0.0..1.0).contains(&w), "{v} -> {w}");
             assert!(((v - w) - (v - w).round()).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn shifts_cover_the_cube_in_order() {
+        let s: Vec<_> = shifts(1).collect();
+        assert_eq!(s.len(), 27);
+        assert_eq!(s[0], Vector3::new(-1.0, -1.0, -1.0));
+        assert_eq!(s[1], Vector3::new(-1.0, -1.0, 0.0));
+        assert_eq!(s[13], Vector3::zeros());
+        assert_eq!(s[26], Vector3::new(1.0, 1.0, 1.0));
     }
 }

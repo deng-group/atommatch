@@ -111,7 +111,7 @@ fn primitive_cell_moyo(x: &Xtal, symprec: f64) -> Option<Xtal> {
     );
     let ds = MoyoDataset::new(&cell, symprec, AngleTolerance::Default, Setting::Spglib, false).ok()?;
     let nprim = ds.prim_std_cell.numbers.len();
-    if nprim == 0 || nprim >= x.natoms() || x.natoms() % nprim != 0 {
+    if nprim == 0 || nprim >= x.natoms() || !x.natoms().is_multiple_of(nprim) {
         return None;
     }
     // A_prim = A_in * P ; x_prim = P^-1 (x_in - shift). No refinement: keep the input geometry.

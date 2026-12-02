@@ -150,7 +150,9 @@ pub fn read_prepared(r: &mut Reader) -> Result<Prepared, FormatError> {
     if !species.windows(2).all(|w| w[0] <= w[1]) {
         return err("sites are not sorted by species");
     }
-    if !(lattice.determinant().abs() > 0.0) || !lattice.iter().all(|v| v.is_finite()) {
+    // The determinant test also rejects NaN.
+    let volume = lattice.determinant().abs();
+    if volume.is_nan() || volume <= 0.0 || !lattice.iter().all(|v| v.is_finite()) {
         return err("invalid lattice");
     }
     Ok(assemble(lattice, frac, species, length_scale))
