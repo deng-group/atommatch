@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 fn main() {
     let path = std::env::args().nth(1).unwrap();
-    let opt = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3, disabled: _core::ablation::Disabled::NONE };
+    let opt = PrepOptions::DEFAULT;
     let p = MatchParams::default();
     let mut acc: BTreeMap<String, (f64, f64, f64, usize, usize, usize)> = BTreeMap::new();
     for (name, a, b) in io::read(&path) {

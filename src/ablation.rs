@@ -115,8 +115,8 @@ mod tests {
     /// Symmetric references and random structures against noisy copies, polymorphs and
     /// unrelated cells: (fit max_dist, full-search RMS) per pair.
     fn crystal_results(d: Disabled) -> Vec<Option<f64>> {
-        let opt = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3, disabled: d };
-        let p = MatchParams { disabled: d, ..MatchParams::default() };
+        let opt = PrepOptions { disabled: d, ..PrepOptions::DEFAULT };
+        let p = MatchParams { disabled: d, ..MatchParams::DEFAULT };
         let mut rng = Rng(51);
         let refs = [rocksalt(), zincblende(), spinel(), random_xtal(&mut rng, 6), random_xtal(&mut rng, 9)];
         let mut out = Vec::new();

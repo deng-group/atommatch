@@ -16,9 +16,14 @@ pub struct MatchParams {
     pub disabled: Disabled,
 }
 
+impl MatchParams {
+    /// pymatgen's `StructureMatcher` defaults.
+    pub const DEFAULT: Self = Self { ltol: 0.2, stol: 0.3, angle_tol: 5.0, disabled: Disabled::NONE };
+}
+
 impl Default for MatchParams {
     fn default() -> Self {
-        Self { ltol: 0.2, stol: 0.3, angle_tol: 5.0, disabled: Disabled::NONE }
+        Self::DEFAULT
     }
 }
 
@@ -103,8 +108,8 @@ mod tests {
     use crate::xtal::Xtal;
     use crate::testutil::*;
 
-    const OPT: PrepOptions = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3, disabled: Disabled::NONE };
-    const P: MatchParams = MatchParams { ltol: 0.2, stol: 0.3, angle_tol: 5.0, disabled: Disabled::NONE };
+    const OPT: PrepOptions = PrepOptions::DEFAULT;
+    const P: MatchParams = MatchParams::DEFAULT;
 
     fn single_atom(rows: [[f64; 3]; 3]) -> Prepared {
         prepare(&Xtal::from_rows(rows, vec![[0.0; 3]], vec![1]), &PrepOptions { primitive: false, ..OPT })
@@ -113,14 +118,14 @@ mod tests {
     #[test]
     fn cubic_lattice_has_48_candidates() {
         let c = single_atom([[3.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 3.0]]);
-        let p = MatchParams { ltol: 0.05, stol: 0.3, angle_tol: 1.0, disabled: Disabled::NONE };
+        let p = MatchParams { ltol: 0.05, angle_tol: 1.0, ..MatchParams::DEFAULT };
         assert_eq!(candidate_lattices(&c, &c, &p).len(), 48);
     }
 
     #[test]
     fn orthorhombic_lattice_has_8_candidates() {
         let o = single_atom([[3.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 5.0]]);
-        let p = MatchParams { ltol: 0.05, stol: 0.3, angle_tol: 1.0, disabled: Disabled::NONE };
+        let p = MatchParams { ltol: 0.05, angle_tol: 1.0, ..MatchParams::DEFAULT };
         assert_eq!(candidate_lattices(&o, &o, &p).len(), 8);
     }
 

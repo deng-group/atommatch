@@ -7,7 +7,7 @@ use std::time::Instant;
 fn main() {
     let path = std::env::args().nth(1).unwrap();
     for (name, _a, b) in io::read(&path) {
-        let auto = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3, disabled: _core::ablation::Disabled::NONE }.symprec_for(&b);
+        let auto = PrepOptions::DEFAULT.symprec_for(&b);
         for sp in [0.1, auto] {
             let t = Instant::now();
             let r = match find(&b, sp) {

@@ -116,7 +116,7 @@ pub fn read_options(r: &mut Reader) -> Result<PrepOptions, FormatError> {
     let has = r.u8()? != 0;
     let symprec = r.f64()?;
     let stol = r.f64()?;
-    Ok(PrepOptions { primitive, scale, symprec: has.then_some(symprec), stol, disabled: Disabled::NONE })
+    Ok(PrepOptions { primitive, scale, symprec: has.then_some(symprec), stol, ..PrepOptions::DEFAULT })
 }
 
 pub fn write_prepared(w: &mut Writer, p: &Prepared) {
@@ -203,7 +203,7 @@ pub fn read_header(r: &mut Reader) -> Result<Header, FormatError> {
         KIND_CRYSTAL => {
             let opt = read_options(r)?;
             let (ltol, angle_tol) = (r.f64()?, r.f64()?);
-            Ok(Header::Crystal { opt, params: MatchParams { ltol, stol: opt.stol, angle_tol, disabled: Disabled::NONE } })
+            Ok(Header::Crystal { opt, params: MatchParams { ltol, stol: opt.stol, angle_tol, ..MatchParams::DEFAULT } })
         }
         KIND_MOLECULE => {
             let rmsd_tol = r.f64()?;
@@ -262,8 +262,8 @@ mod tests {
     use crate::structure::prepare;
     use crate::testutil::*;
 
-    const OPT: PrepOptions = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3, disabled: Disabled::NONE };
-    const P: MatchParams = MatchParams { ltol: 0.2, stol: 0.3, angle_tol: 5.0, disabled: Disabled::NONE };
+    const OPT: PrepOptions = PrepOptions::DEFAULT;
+    const P: MatchParams = MatchParams::DEFAULT;
 
     fn roundtrip(p: &Prepared) -> Prepared {
         let mut w = Writer::default();
@@ -320,7 +320,7 @@ mod tests {
     fn index_files_roundtrip_and_reject_bad_input() {
         let items: Vec<Prepared> = vec![prepare(&rocksalt(), &OPT), prepare(&zincblende(), &OPT)];
         let opt = PrepOptions { symprec: Some(0.01), ..OPT };
-        let params = MatchParams { ltol: 0.25, stol: 0.3, angle_tol: 4.0, disabled: Disabled::NONE };
+        let params = MatchParams { ltol: 0.25, angle_tol: 4.0, ..MatchParams::DEFAULT };
         let bytes = write_crystal_index(&items.iter().cloned().map(std::sync::Arc::new).collect::<Vec<_>>(), &opt, &params);
         let mut r = Reader::new(&bytes);
         assert_eq!(read_header(&mut r).unwrap(), Header::Crystal { opt, params });

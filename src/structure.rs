@@ -25,6 +25,9 @@ pub struct PrepOptions {
 }
 
 impl PrepOptions {
+    /// Primitive reduction and scaling on, automatic symprec, pymatgen's default stol.
+    pub const DEFAULT: Self = Self { primitive: true, scale: true, symprec: None, stol: 0.3, disabled: Disabled::NONE };
+
     pub fn symprec_for(&self, x: &Xtal) -> f64 {
         self.symprec.unwrap_or_else(|| {
             let n = x.natoms().max(1) as f64;
@@ -229,7 +232,7 @@ mod tests {
     use super::*;
     use crate::testutil::*;
 
-    const OPT: PrepOptions = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3, disabled: Disabled::NONE };
+    const OPT: PrepOptions = PrepOptions::DEFAULT;
 
     #[test]
     fn prepare_reduces_scales_and_sorts() {
@@ -246,7 +249,7 @@ mod tests {
     #[test]
     fn prepare_without_primitive_or_scale_keeps_cell() {
         let x = rocksalt();
-        let p = prepare(&x, &PrepOptions { primitive: false, scale: false, symprec: None, stol: 0.3, disabled: Disabled::NONE });
+        let p = prepare(&x, &PrepOptions { primitive: false, scale: false, ..PrepOptions::DEFAULT });
         assert_eq!(p.frac.len(), 8);
         assert_eq!(p.key, vec![(11, 4), (17, 4)]);
         let v = x.lattice.determinant().abs();

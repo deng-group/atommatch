@@ -1,7 +1,6 @@
 //! Point group of a prepared structure, and pruning of symmetry-equivalent candidate
 //! lattices.
 
-use crate::ablation::Disabled;
 use crate::lattice::{candidate_lattices, MatchParams};
 use crate::structure::{Prepared, Symmetry};
 use nalgebra::{Matrix3, Vector3};
@@ -21,7 +20,7 @@ pub fn symmetry(a: &Prepared) -> &Symmetry {
 }
 
 fn find_symmetry(a: &Prepared) -> Symmetry {
-    let p = MatchParams { ltol: SYM_LTOL, stol: 0.0, angle_tol: SYM_ANGLE, disabled: Disabled::NONE };
+    let p = MatchParams { ltol: SYM_LTOL, stol: 0.0, angle_tol: SYM_ANGLE, ..MatchParams::DEFAULT };
     let ops = candidate_lattices(a, a, &p);
     let Some((as_, ae)) = a.anchor() else {
         return Symmetry { ops, anchor_orbit: Vec::new() };
@@ -86,7 +85,7 @@ mod tests {
     use crate::structure::{prepare, PrepOptions};
     use crate::testutil::*;
 
-    const OPT: PrepOptions = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3, disabled: Disabled::NONE };
+    const OPT: PrepOptions = PrepOptions::DEFAULT;
 
     #[test]
     fn point_group_orders() {

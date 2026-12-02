@@ -338,8 +338,8 @@ mod tests {
     use crate::symmetry::symmetry;
     use crate::testutil::*;
 
-    const OPT: PrepOptions = PrepOptions { primitive: true, scale: true, symprec: None, stol: 0.3, disabled: Disabled::NONE };
-    const P: MatchParams = MatchParams { ltol: 0.2, stol: 0.3, angle_tol: 5.0, disabled: Disabled::NONE };
+    const OPT: PrepOptions = PrepOptions::DEFAULT;
+    const P: MatchParams = MatchParams::DEFAULT;
 
     /// Same structure, but with symmetry pruning disabled (identity only).
     fn without_symmetry(x: &Prepared) -> Prepared {
