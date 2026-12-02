@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.2.0 (2026-12-02)
+
+New matching options and transformations for crystals; everything from 0.1.0 works
+as before.
+
+- `Matcher.get_transformation(a, b)` and `Matcher.get_mapping(a, b)`: how `b` maps onto
+  `a` — site mapping, supercell matrix, rotation, translation and RMS — in the input
+  cells, with `a` allowed to be a supercell of `b`. Mappings agree with pymatgen's
+  `get_mapping` (which maps the other way); 17–20× faster than pymatgen's `get_transformation` in our tests.
+- `Matcher(ignore_species=True)`: framework matching (like pymatgen's
+  `FrameworkComparator`); antisites and reordered sublattices match. The primitive
+  cell is that of the framework.
+- `Matcher(attempt_supercell=True)`: matches cells whose sizes differ by an integer
+  factor, such as supercells distorted too much to reduce to the primitive cell
+  (like pymatgen's `attempt_supercell`; same verdicts and, on the same cells, the same
+  RMS). Grouping and `Index` then compare compositions per formula unit.
+- Faster parallel grouping: structures are taken in rounds, so many threads no longer
+  slow down small and medium sets (e.g. 300 conformers 150 → 20 ms on 32 threads).
+  Labels are unchanged.
+- The successive-minima pre-check is removed (it saved 0–3 %); results are unchanged.
+- Index files are now format version 2 (they store the new options). 0.2.0 reads
+  version 1 files; 0.1.0 cannot read version 2 files.
+
 ## 0.1.0 (2026-12-02)
 
 First release.
