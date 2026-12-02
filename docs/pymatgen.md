@@ -17,7 +17,7 @@ whenever you need those, or when speed is not the bottleneck.
 | Primitive cell | `get_primitive_structure` (fixed tolerance) | own pure-translation search, no refinement; tolerance tied to `stol` by default; moyo as fallback |
 | Distance metric | average lattice | average metric tensor |
 | Reflections | allowed | allowed |
-| Species comparison | `ElementComparator` and others, oxidation states | atomic number only |
+| Species comparison | `ElementComparator` and others, oxidation states | atomic number, or none (`ignore_species=True`, like `FrameworkComparator`; the primitive cell is then the framework's) |
 | Disorder | supported | not supported |
 | Mappings / transformations | `get_mapping`, `get_transformation` | not yet |
 

@@ -20,13 +20,17 @@ pub struct PrepOptions {
     pub symprec: Option<f64>,
     /// Site tolerance of the matcher (fraction of (V/N)^(1/3)); used for the automatic symprec.
     pub stol: f64,
+    /// Treat all atoms as one species (framework matching). Applied before the primitive
+    /// cell is found, so any arrangement of species on the same framework matches.
+    pub ignore_species: bool,
     /// Optimisations switched off (ablation builds only; always empty otherwise).
     pub disabled: Disabled,
 }
 
 impl PrepOptions {
     /// Primitive reduction and scaling on, automatic symprec, pymatgen's default stol.
-    pub const DEFAULT: Self = Self { primitive: true, scale: true, symprec: None, stol: 0.3, disabled: Disabled::NONE };
+    pub const DEFAULT: Self =
+        Self { primitive: true, scale: true, symprec: None, stol: 0.3, ignore_species: false, disabled: Disabled::NONE };
 
     pub fn symprec_for(&self, x: &Xtal) -> f64 {
         self.symprec.unwrap_or_else(|| {
@@ -75,6 +79,9 @@ impl Prepared {
         Some((g.1, g.2))
     }
 }
+
+/// Species number given to every atom when species are ignored.
+pub const FRAMEWORK_SPECIES: i32 = 0;
 
 /// Cache radius for lattice vectors, relative to the longest reduced vector.
 const POINTS_RADIUS: f64 = 1.6;
@@ -162,6 +169,13 @@ fn primitive_cell(x: &Xtal, symprec: f64, disabled: Disabled) -> Option<Xtal> {
 }
 
 pub fn prepare(x: &Xtal, opt: &PrepOptions) -> Prepared {
+    let framework;
+    let x = if opt.ignore_species {
+        framework = Xtal { species: vec![FRAMEWORK_SPECIES; x.natoms()], ..x.clone() };
+        &framework
+    } else {
+        x
+    };
     let base = if opt.primitive && x.natoms() > 1 {
         primitive_cell(x, opt.symprec_for(x), opt.disabled).unwrap_or_else(|| x.clone())
     } else {
@@ -233,6 +247,17 @@ mod tests {
     use crate::testutil::*;
 
     const OPT: PrepOptions = PrepOptions::DEFAULT;
+
+    #[test]
+    fn ignore_species_reduces_the_framework() {
+        let opt = PrepOptions { ignore_species: true, ..OPT };
+        // Rock salt without species is simple cubic with half the edge: one atom per cell.
+        let p = prepare(&rocksalt(), &opt);
+        assert_eq!(p.key, vec![(FRAMEWORK_SPECIES, 1)]);
+        assert_eq!(prepare(&rocksalt(), &OPT).key, vec![(11, 1), (17, 1)]);
+        // Zinc blende without species is diamond: two atoms, a different framework.
+        assert_eq!(prepare(&zincblende(), &opt).key, vec![(FRAMEWORK_SPECIES, 2)]);
+    }
 
     #[test]
     fn prepare_reduces_scales_and_sorts() {

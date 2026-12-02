@@ -129,6 +129,10 @@ class Matcher:
         Tolerance in Å for primitive-cell detection. ``None`` (default) uses
         ``0.5 * stol * (V/N)**(1/3)`` of each structure, so a noisy supercell still
         reduces whenever it would match its primitive cell.
+    ignore_species
+        Compare frameworks only: treat all atoms as the same element (like pymatgen's
+        ``FrameworkComparator``). The primitive cell is then that of the framework, so
+        any arrangement of elements on the same framework matches.
 
     Examples
     --------
@@ -139,10 +143,11 @@ class Matcher:
 
     def __init__(self, ltol: float = 0.2, stol: float = 0.3, angle_tol: float = 5.0,
                  primitive_cell: bool = True, scale: bool = True, symprec: Optional[float] = None,
-                 *, _disable: Sequence[str] = ()):
+                 ignore_species: bool = False, *, _disable: Sequence[str] = ()):
         self.ltol, self.stol, self.angle_tol = ltol, stol, angle_tol
         self.primitive_cell, self.scale, self.symprec = primitive_cell, scale, symprec
-        self._core = CoreMatcher(ltol, stol, angle_tol, primitive_cell, scale, symprec, list(_disable))
+        self.ignore_species = ignore_species
+        self._core = CoreMatcher(ltol, stol, angle_tol, primitive_cell, scale, symprec, ignore_species, list(_disable))
 
     def prepare(self, structures: Sequence[Any]) -> List[PreparedStructure]:
         """Prepare structures once for repeated comparisons.
@@ -151,7 +156,7 @@ class Matcher:
         is most of the cost of a single comparison. The returned handles can be passed
         anywhere a structure is accepted by this matcher (``fit``, ``get_rms_dist``,
         ``fit_matrix``, ``group_labels``, ``Index``) and are only valid for matchers with
-        the same ``primitive_cell``, ``scale``, ``symprec`` and ``stol``.
+        the same ``primitive_cell``, ``scale``, ``symprec``, ``stol`` and ``ignore_species``.
 
         Examples
         --------
@@ -349,7 +354,7 @@ class Index:
         matcher
             Matcher to query with. Default: one with the settings the index was saved
             with. For crystals it must prepare structures the same way (same
-            ``primitive_cell``, ``scale``, ``symprec`` and ``stol``); ``ltol`` and
+            ``primitive_cell``, ``scale``, ``symprec``, ``stol`` and ``ignore_species``); ``ltol`` and
             ``angle_tol`` may differ. Any :class:`MoleculeMatcher` works for molecules.
 
         Raises

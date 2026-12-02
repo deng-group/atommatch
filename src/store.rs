@@ -6,6 +6,10 @@
 //! All numbers are little-endian. Index file layout:
 //! `MAGIC`, u32 version, u8 kind (0 crystal, 1 molecule), the matcher's options and
 //! tolerances, u64 count, then `count` items.
+//!
+//! Version 2 (this build; version 1 files are still read): the first options byte holds
+//! flags (bit 0 primitive cell, bit 1 ignore species; version 1 stored only bit 0), and
+//! crystal headers end with a byte of matching flags (none defined yet, written 0).
 
 use crate::ablation::Disabled;
 use crate::lattice::MatchParams;
@@ -14,7 +18,11 @@ use crate::structure::{assemble, PrepOptions, Prepared};
 use nalgebra::{Matrix3, Vector3};
 
 pub const MAGIC: &[u8; 8] = b"ATOMMIDX";
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
+/// Oldest index file version this build reads.
+const MIN_VERSION: u32 = 1;
+const OPT_PRIMITIVE: u8 = 1;
+const OPT_IGNORE_SPECIES: u8 = 2;
 pub const KIND_CRYSTAL: u8 = 0;
 pub const KIND_MOLECULE: u8 = 1;
 
@@ -103,7 +111,7 @@ impl<'a> Reader<'a> {
 }
 
 pub fn write_options(w: &mut Writer, o: &PrepOptions) {
-    w.u8(o.primitive as u8);
+    w.u8(if o.primitive { OPT_PRIMITIVE } else { 0 } | if o.ignore_species { OPT_IGNORE_SPECIES } else { 0 });
     w.u8(o.scale as u8);
     w.u8(o.symprec.is_some() as u8);
     w.f64(o.symprec.unwrap_or(0.0));
@@ -111,12 +119,22 @@ pub fn write_options(w: &mut Writer, o: &PrepOptions) {
 }
 
 pub fn read_options(r: &mut Reader) -> Result<PrepOptions, FormatError> {
-    let primitive = r.u8()? != 0;
+    let flags = r.u8()?;
+    if flags & !(OPT_PRIMITIVE | OPT_IGNORE_SPECIES) != 0 {
+        return err("unknown preparation flags");
+    }
     let scale = r.u8()? != 0;
     let has = r.u8()? != 0;
     let symprec = r.f64()?;
     let stol = r.f64()?;
-    Ok(PrepOptions { primitive, scale, symprec: has.then_some(symprec), stol, ..PrepOptions::DEFAULT })
+    Ok(PrepOptions {
+        primitive: flags & OPT_PRIMITIVE != 0,
+        ignore_species: flags & OPT_IGNORE_SPECIES != 0,
+        scale,
+        symprec: has.then_some(symprec),
+        stol,
+        ..PrepOptions::DEFAULT
+    })
 }
 
 pub fn write_prepared(w: &mut Writer, p: &Prepared) {
@@ -196,13 +214,16 @@ pub fn read_header(r: &mut Reader) -> Result<Header, FormatError> {
         return err("not an atommatch index file");
     }
     let v = r.u32()?;
-    if v != VERSION {
-        return Err(FormatError(format!("unsupported index file version {v} (this build reads {VERSION})")));
+    if !(MIN_VERSION..=VERSION).contains(&v) {
+        return Err(FormatError(format!("unsupported index file version {v} (this build reads {MIN_VERSION} to {VERSION})")));
     }
     match r.u8()? {
         KIND_CRYSTAL => {
             let opt = read_options(r)?;
             let (ltol, angle_tol) = (r.f64()?, r.f64()?);
+            if v >= 2 && r.u8()? != 0 {
+                return err("unknown matching flags");
+            }
             Ok(Header::Crystal { opt, params: MatchParams { ltol, stol: opt.stol, angle_tol, ..MatchParams::DEFAULT } })
         }
         KIND_MOLECULE => {
@@ -222,6 +243,7 @@ pub fn write_crystal_index<T: AsRef<Prepared>>(items: &[T], opt: &PrepOptions, p
     write_options(&mut w, opt);
     w.f64(params.ltol);
     w.f64(params.angle_tol);
+    w.u8(0); // matching flags
     w.u64(items.len() as u64);
     for p in items {
         write_prepared(&mut w, p.as_ref());
@@ -337,9 +359,9 @@ mod tests {
 
         // corrupt inputs
         assert!(read_header(&mut Reader::new(b"NOTANIDX\x01\0\0\0\0")).is_err());
-        let mut v2 = bytes.clone();
-        v2[8] = 2;
-        assert!(read_header(&mut Reader::new(&v2)).unwrap_err().0.contains("version 2"));
+        let mut v3 = bytes.clone();
+        v3[8] = 3;
+        assert!(read_header(&mut Reader::new(&v3)).unwrap_err().0.contains("version 3"));
         let mut kind = bytes.clone();
         kind[12] = 9;
         assert!(read_header(&mut Reader::new(&kind)).is_err());
@@ -352,6 +374,34 @@ mod tests {
         let mut r = Reader::new(&trailing);
         read_header(&mut r).unwrap();
         assert_eq!(read_items(&mut r, read_prepared).unwrap_err().0, "trailing data");
+    }
+
+    /// Offset of the matching-flags byte in a crystal index: magic, version, kind,
+    /// options (flags, scale, has symprec, symprec, stol), ltol, angle_tol.
+    const MATCH_FLAGS_AT: usize = 8 + 4 + 1 + (3 + 16) + 16;
+
+    #[test]
+    fn options_flags_roundtrip_and_version_1_files_load() {
+        let items = vec![std::sync::Arc::new(prepare(&rocksalt(), &OPT))];
+        for opt in [OPT, PrepOptions { ignore_species: true, ..OPT }, PrepOptions { primitive: false, ignore_species: true, ..OPT }] {
+            let bytes = write_crystal_index(&items, &opt, &P);
+            assert_eq!(read_header(&mut Reader::new(&bytes)).unwrap(), Header::Crystal { opt, params: P });
+            // The same file as version 1 wrote it: no matching-flags byte.
+            if !opt.ignore_species {
+                let mut v1 = bytes.clone();
+                v1[8] = 1;
+                v1.remove(MATCH_FLAGS_AT);
+                let mut r = Reader::new(&v1);
+                assert_eq!(read_header(&mut r).unwrap(), Header::Crystal { opt, params: P });
+                assert_eq!(read_items(&mut r, read_prepared).unwrap().len(), 1);
+            }
+            let mut unknown = bytes.clone();
+            unknown[MATCH_FLAGS_AT] = 0x80;
+            assert!(read_header(&mut Reader::new(&unknown)).unwrap_err().0.contains("matching flags"));
+            let mut unknown = bytes.clone();
+            unknown[13] |= 0x80;
+            assert!(read_header(&mut Reader::new(&unknown)).unwrap_err().0.contains("preparation flags"));
+        }
     }
 
     #[test]

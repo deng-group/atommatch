@@ -119,7 +119,7 @@ impl CoreMatcher {
                     let h = h.get();
                     if h.opts != self.prep {
                         return Err(PyValueError::new_err(
-                            "PreparedStructure was made by a Matcher with different primitive_cell/scale/symprec/stol",
+                            "PreparedStructure was made by a Matcher with different primitive_cell/scale/symprec/stol/ignore_species",
                         ));
                     }
                     Pending::Done(h.inner.clone())
@@ -167,7 +167,7 @@ fn pairwise<T: Sync, R: Send, F: Fn(&T, &T) -> R + Sync>(a: &[T], b: &[T], f: F)
 #[pymethods]
 impl CoreMatcher {
     #[new]
-    #[pyo3(signature = (ltol=0.2, stol=0.3, angle_tol=5.0, primitive_cell=true, scale=true, symprec=None, disable=Vec::new()))]
+    #[pyo3(signature = (ltol=0.2, stol=0.3, angle_tol=5.0, primitive_cell=true, scale=true, symprec=None, ignore_species=false, disable=Vec::new()))]
     #[allow(clippy::too_many_arguments, reason = "one argument per keyword of the Python constructor")]
     fn new(
         ltol: f64,
@@ -176,12 +176,13 @@ impl CoreMatcher {
         primitive_cell: bool,
         scale: bool,
         symprec: Option<f64>,
+        ignore_species: bool,
         disable: Vec<String>,
     ) -> PyResult<Self> {
         let disabled = disabled_from(&disable)?;
         Ok(Self {
             params: MatchParams { ltol, stol, angle_tol, disabled },
-            prep: PrepOptions { primitive: primitive_cell, scale, symprec, stol, disabled },
+            prep: PrepOptions { primitive: primitive_cell, scale, symprec, stol, ignore_species, disabled },
         })
     }
 
@@ -288,7 +289,7 @@ impl CoreIndex {
         };
         if opt != matcher.get().prep {
             return Err(PyValueError::new_err(format!(
-                "index was saved with different preparation options ({opt:?}); use a Matcher with the same primitive_cell, scale, symprec and stol"
+                "index was saved with different preparation options ({opt:?}); use a Matcher with the same primitive_cell, scale, symprec, stol and ignore_species"
             )));
         }
         let items = py.detach(|| fmt::read_items(&mut r, fmt::read_prepared)).map_err(format_err)?;
@@ -312,6 +313,7 @@ fn _index_header<'py>(py: Python<'py>, path: PathBuf) -> PyResult<(&'static str,
             d.set_item("primitive_cell", opt.primitive)?;
             d.set_item("scale", opt.scale)?;
             d.set_item("symprec", opt.symprec)?;
+            d.set_item("ignore_species", opt.ignore_species)?;
             Ok(("crystal", d))
         }
         Header::Molecule { params } => {

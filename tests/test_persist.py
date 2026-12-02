@@ -4,6 +4,7 @@ import pickle
 import numpy as np
 import pytest
 from ase.build import molecule
+from pymatgen.core import Structure
 
 import atommatch
 from molgen import disguise_mol
@@ -104,7 +105,8 @@ def test_crystal_index_save_load_roundtrip(tmp_path):
 def test_crystal_index_load_rejects_other_preparation(tmp_path):
     path = tmp_path / "c.amidx"
     atommatch.Index(atommatch.Matcher(), [P["rocksalt"]]).save(path)
-    for bad in (atommatch.Matcher(stol=0.4), atommatch.Matcher(primitive_cell=False), atommatch.Matcher(symprec=0.1)):
+    for bad in (atommatch.Matcher(stol=0.4), atommatch.Matcher(primitive_cell=False), atommatch.Matcher(symprec=0.1),
+                atommatch.Matcher(ignore_species=True)):
         with pytest.raises(ValueError, match="preparation options"):
             atommatch.Index.load(path, bad)
     with pytest.raises(ValueError, match="crystal index"):
@@ -160,3 +162,14 @@ def test_prepared_handles_pickle():
     h2 = pickle.loads(pickle.dumps(h))
     assert len(h2) == len(h) and h2.composition == h.composition
     assert mm.get_rmsd(h2, eth) == pytest.approx(0.0, abs=1e-9)
+
+
+def test_framework_index_roundtrip(tmp_path):
+    path = tmp_path / "f.amidx"
+    m = atommatch.Matcher(ignore_species=True)
+    atommatch.Index(m, [P["spinel"], P["rocksalt"]]).save(path)
+    idx = atommatch.Index.load(path)
+    assert idx.matcher.ignore_species
+    sp = list(P["spinel"].species)
+    sp[0], sp[-1] = sp[-1], sp[0]
+    assert idx.query(Structure(P["spinel"].lattice, sp, P["spinel"].frac_coords)) == [0]

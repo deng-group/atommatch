@@ -28,7 +28,8 @@ Inputs can be mixed in one call. Disordered (partial-occupancy) structures are r
 
 ```python
 m = atommatch.Matcher(ltol=0.2, stol=0.3, angle_tol=5.0,
-                      primitive_cell=True, scale=True, symprec=None)
+                      primitive_cell=True, scale=True, symprec=None,
+                      ignore_species=False)
 ```
 
 | Parameter | Meaning |
@@ -39,9 +40,27 @@ m = atommatch.Matcher(ltol=0.2, stol=0.3, angle_tol=5.0,
 | `primitive_cell` | reduce to the primitive cell first (handles supercells) |
 | `scale` | normalise volume per atom (ignore uniform expansion) |
 | `symprec` | Å tolerance for finding the primitive cell; `None` (default) uses `0.5 × stol × (V/N)^(1/3)`, so a noisy supercell reduces whenever it would match its primitive cell |
+| `ignore_species` | compare frameworks only (see below) |
 
 Defaults equal pymatgen's `StructureMatcher` defaults. For relaxed-structure
 de-duplication a tighter `stol` (0.1–0.2) is often more appropriate.
+
+### Framework matching
+
+Atoms are only ever paired with atoms of the same element, so by default a structure
+with two elements exchanged (an antisite, or a different ordering on the same sites)
+does not match. With `ignore_species=True` all atoms count as one element and only the
+framework is compared, like pymatgen's `FrameworkComparator`:
+
+```python
+m = atommatch.Matcher(ignore_species=True)
+m.fit(spinel, spinel_with_antisite)     # True: same framework
+m.fit(rocksalt, zincblende)             # False: different frameworks
+```
+
+Species are dropped before the primitive cell is found, so the primitive cell is the
+framework's own (rock salt, for example, becomes simple cubic with one atom). Prepared
+handles then report the composition as `[(0, n)]`.
 
 ## Pairwise comparison
 
@@ -71,8 +90,8 @@ R = m.get_rms_matrix(a_list, b_list)  # rms of each match, NaN where no match
 | `fit()` in a Python loop on prepared handles | 1.1 µs |
 | `fit_matrix()` (prepares each structure once, parallel) | 0.32 µs |
 
-A handle is tied to the preparation options `primitive_cell`, `scale`, `symprec`
-and `stol`. Using it with a matcher that differs in any of them raises `ValueError`.
+A handle is tied to the preparation options `primitive_cell`, `scale`, `symprec`,
+`stol` and `ignore_species`. Using it with a matcher that differs in any of them raises `ValueError`.
 `ltol` and `angle_tol` may differ. For molecules, `MoleculeMatcher.prepare`,
 `fit_matrix` and `get_rmsd_matrix` work the same way, and molecule handles work
 with any tolerance.
@@ -121,7 +140,7 @@ idx = atommatch.Index.load("known.amidx", Matcher(ltol=0.1))  # or query with an
 
 The file stores the prepared cells and the matcher's settings. A different crystal
 matcher may be used when loading, as long as it prepares structures the same way
-(same `primitive_cell`, `scale`, `symprec` and `stol`); otherwise `load` raises
+(same `primitive_cell`, `scale`, `symprec`, `stol` and `ignore_species`); otherwise `load` raises
 `ValueError`. Stored structure `i` keeps index `i`, so keep your own list of
 structures (or their IDs) in the same order.
 

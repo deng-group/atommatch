@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
-from pymatgen.analysis.structure_matcher import StructureMatcher
+from pymatgen.analysis.structure_matcher import FrameworkComparator, StructureMatcher
+from pymatgen.core import Structure
 from pymatgen.io.ase import AseAtomsAdaptor
 
 import atommatch
@@ -77,3 +78,49 @@ def test_group_and_index():
     idx = atommatch.Index(M, [PROTOS[n] for n in names])
     assert idx.query_first(structs) == truth
     assert idx.query(PROTOS["rutile"]) == [names.index("rutile")]
+
+
+# ---------------------------------------------------------------- framework matching
+
+def _swap_first(s, x, y):
+    """`s` with the first `x` and the first `y` atom exchanged (an antisite pair)."""
+    sp = list(s.species)
+    i = next(k for k, e in enumerate(sp) if e.symbol == x)
+    j = next(k for k, e in enumerate(sp) if e.symbol == y)
+    sp[i], sp[j] = sp[j], sp[i]
+    return Structure(s.lattice, sp, s.frac_coords)
+
+
+def _framework_pairs():
+    rng = np.random.default_rng(11)
+    pairs = []
+    for n, s in PROTOS.items():
+        sp = list(s.species)
+        rng.shuffle(sp)
+        pairs.append((f"{n}-shuffled", s, disguise(Structure(s.lattice, sp, s.frac_coords), rng, noise=0.03)))
+    pairs.append(("spinel-antisite", PROTOS["spinel"], _swap_first(PROTOS["spinel"], "Mg", "Al")))
+    names = list(PROTOS)
+    pairs += [(f"{x}-{y}", PROTOS[x], PROTOS[y]) for i, x in enumerate(names) for y in names[i + 1:]]
+    return pairs
+
+
+FRAMEWORK_PAIRS = _framework_pairs()
+
+
+@pytest.mark.parametrize("name,a,b", FRAMEWORK_PAIRS, ids=[p[0] for p in FRAMEWORK_PAIRS])
+def test_ignore_species_agrees_with_pymatgen_framework_comparator(name, a, b):
+    # pymatgen finds primitive cells with species, so a reordering that breaks the
+    # translations is only matched with attempt_supercell; atommatch reduces the framework.
+    ref = StructureMatcher(comparator=FrameworkComparator(), attempt_supercell=True).fit(a, b)
+    assert atommatch.Matcher(ignore_species=True).fit(a, b) == ref
+
+
+def test_ignore_species_changes_only_the_species_test():
+    spinel, antisite = PROTOS["spinel"], _swap_first(PROTOS["spinel"], "Mg", "Al")
+    framework = atommatch.Matcher(ignore_species=True)
+    assert not M.fit(spinel, antisite) and framework.fit(spinel, antisite)
+    assert not framework.fit(PROTOS["rocksalt"], PROTOS["zincblende"])
+    assert framework.group_labels([spinel, antisite, PROTOS["corundum"]]) == [0, 0, 2]
+    assert framework.prepare([PROTOS["rocksalt"]])[0].composition == [(0, 1)]
+    with pytest.raises(ValueError, match="ignore_species"):
+        framework.fit(M.prepare([spinel])[0], antisite)

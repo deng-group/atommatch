@@ -108,7 +108,7 @@ R = m.get_rms_matrix(structures)     # N x N RMS distances, NaN where there is n
 | `fit` on prepared handles in a loop | 1.1 µs |
 | `fit_matrix` | 0.32 µs |
 
-A handle remembers the options it was prepared with; using it with a matcher that has a different `stol`, `symprec`, `primitive_cell` or `scale` raises an error. `MoleculeMatcher` has the same `prepare`, `fit_matrix` and `get_rmsd_matrix`; its `PreparedMolecule` handles do not depend on the tolerance.
+A handle remembers the options it was prepared with; using it with a matcher that has a different `stol`, `symprec`, `primitive_cell`, `scale` or `ignore_species` raises an error. `MoleculeMatcher` has the same `prepare`, `fit_matrix` and `get_rmsd_matrix`; its `PreparedMolecule` handles do not depend on the tolerance.
 
 ### De-duplicate a list
 
@@ -155,7 +155,7 @@ atommatch builds on the ideas of pymatgen's `StructureMatcher` (S. P. Ong et al.
 The two make some different design choices for crystals:
 
 - Supercells are handled by reducing to the primitive cell. There is no `attempt_supercell` option, and two structures match only if their primitive cells have the same composition.
-- Elements are compared by atomic number. Oxidation states, disordered structures, species-agnostic matching and mappings between structures are pymatgen features that atommatch does not have.
+- Elements are compared by atomic number, or ignored with `ignore_species=True` (framework matching). Oxidation states, disordered structures and mappings between structures are pymatgen features that atommatch does not have.
 - The primitive-cell tolerance scales with `stol`. For noisy conventional cells this can reduce a cell that pymatgen's default tolerance leaves as it is; in that case the two give different verdicts unless pymatgen is run with `attempt_supercell=True`.
 
 See [Relation to pymatgen](https://deng-group.github.io/atommatch/pymatgen/).
