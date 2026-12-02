@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "atommatch"
-version = "0.3.1"
+version = "0.4.0"
 description = "Fast structure matching for crystals and molecules, with a Rust core: pairwise fit, de-duplication and database queries."
 readme = "README.md"
 license = "GPL-3.0-or-later"
