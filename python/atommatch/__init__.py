@@ -269,9 +269,12 @@ class Matcher:
         Finds vacancies, substitutions and interstitials relative to an ideal parent, or
         checks that an ordered snapshot is a decoration of a disordered reference.
         ``structure``'s cell must be a supercell of ``reference``'s cell (any integer
-        multiple of its volume, in any orientation and setting): for example a defect
-        supercell of the parent, or a Monte Carlo or SQS cell of a disordered structure.
-        Both cells are used as given (no primitive reduction).
+        multiple of its volume, in any orientation and setting, possibly strained): for
+        example a defect supercell of the parent, or a Monte Carlo or SQS cell of a
+        disordered structure. Both cells are used as given (no primitive reduction). The
+        multiple is taken from the lattice (the supercells that need the least change of
+        shape, then of volume, to take the structure's cell), not by rounding the volume
+        ratio, so large strained supercells are found.
 
         Atoms are matched to ideal sites by position: an atom is on a site if it is within
         ``stol`` times the ideal site spacing (V/N)^(1/3) of it, N being the number of ideal

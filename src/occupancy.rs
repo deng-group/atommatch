@@ -225,7 +225,7 @@ impl Bound {
     /// says whether atom i has a site, and a site allowing its element, within the screen
     /// radius. None once more than `limit` atoms are off-site.
     pub fn count(n: usize, limit: usize, sites: Sites, mut atom: impl FnMut(usize) -> (bool, bool)) -> Option<Self> {
-        let floor = n.saturating_sub(sites.total);
+        let floor = Self::floor(n, sites).off;
         let (mut off, mut bad) = (0, 0);
         for i in 0..n {
             let (any, allowed) = atom(i);
@@ -235,9 +235,19 @@ impl Bound {
                 return None;
             }
         }
-        let off = off.max(floor);
+        Some(Self::with_sites(n, off, bad, sites))
+    }
+
+    /// The counts every seed has with `n` atoms and the ideal sites counted by `sites`,
+    /// whatever the screen says.
+    pub fn floor(n: usize, sites: Sites) -> Self {
+        Self::with_sites(n, 0, 0, sites)
+    }
+
+    fn with_sites(n: usize, off: usize, bad: usize, sites: Sites) -> Self {
+        let off = off.max(n.saturating_sub(sites.total));
         let on = n - off;
-        Some(Bound { off, bad: bad.max(off), vacancies: sites.must.saturating_sub(on), empty: sites.total - on })
+        Bound { off, bad: bad.max(off), vacancies: sites.must.saturating_sub(on), empty: sites.total - on }
     }
 
     /// Whether a placement from this seed may beat (or tie) score `s` on the counts.

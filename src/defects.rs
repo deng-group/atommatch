@@ -2,19 +2,20 @@
 //! interstitials relative to an ideal parent, or the decoration of a partially occupied
 //! reference.
 //!
-//! The structure's cell must be a supercell of the reference cell (k = volume ratio).
-//! Sites are matched by position: the lattice search of the matcher (supercells of the
-//! reference with k times its volume), then translations that put one atom of the
-//! structure on an ideal site. Elements only decide between assignments that place
+//! The structure's cell must be a supercell of the reference cell, k times its volume up
+//! to strain. Sites are matched by position: the lattice search of the matcher
+//! (supercells of the reference whose shape and volume fit the structure's cell best, see
+//! `plausible_indices`), then translations that put one atom of the structure on an
+//! ideal site. Elements only decide between assignments that place
 //! equally many atoms (see `occupancy::Score`).
 
 use crate::lattice::{candidate_supercells_stretched, MatchParams};
 use crate::matcher::{cell_translations, min_image, rounding_is_exact};
 use crate::occupancy::{accepted, assign, score, Best, Bound, Fit, Near, Occupation, Score, SiteKinds};
-use crate::structure::{prepare_cell, PrepOptions, Reduced};
+use crate::structure::{prepare_cell, PrepOptions, Prepared, Reduced};
 use crate::symmetry::symmetry;
 use crate::xtal::{integer_inverse, wrap, Xtal};
-use nalgebra::{Matrix3, Vector3};
+use nalgebra::{Matrix3, SymmetricEigen, Vector3};
 
 /// A reference crystal: its cell, and what each site allows (`cell.species` is unused).
 #[derive(Clone, Debug)]
@@ -54,28 +55,32 @@ fn occupation_over(x: &Xtal, r: &Reference, (opt, p): (&PrepOptions, &MatchParam
     if rs.prepared.frac.is_empty() || rr.prepared.frac.is_empty() {
         return None;
     }
-    let vs = rs.prepared.lattice.determinant().abs();
-    let ratio = vs / rr.prepared.lattice.determinant().abs();
-    if ratio.round() < 1.0 {
-        return None;
+    let ratio = rs.prepared.lattice.determinant().abs() / rr.prepared.lattice.determinant().abs();
+    let mut ks = plausible_supercells(&rs.prepared, &rr.prepared, p, (ratio, opt.scale));
+    let search = Search::new(x, r, (&rs, &rr), p, ks.first()?.0);
+    let ops = if distinct { reference_symmetry(r, &framework, &rr) } else { Vec::new() };
+    // What the numbers of atoms and sites force: atoms off-site, empty sites. An index
+    // that forces more than the best placement so far has cannot beat it; the index that
+    // forces the fewest defects (atoms off-site, sites to fill left empty) is searched
+    // first, as it is the right one if the structure has few.
+    let floor = |k: usize| Bound::floor(rs.prepared.frac.len(), r.kinds.sites(k));
+    ks.sort_by_key(|(k, _)| floor(*k).off + floor(*k).vacancies);
+    let (mut frames, mut best) = (Vec::new(), Best { placement: None });
+    for (k, lattices) in ks {
+        if best.placement.as_ref().is_some_and(|b: &(usize, Placement)| !floor(k).can_beat(&b.1.score)) {
+            continue;
+        }
+        let from = frames.len();
+        frames.extend(distinct_placements(lattices, &ops).iter().filter_map(|m| search.frame(m)));
+        search.search(&frames, from, &mut best);
     }
-    let k = ratio.round() as usize;
-    // Scaling: the reference supercell gets the structure's volume.
-    let stretch = if opt.scale { (ratio / k as f64).cbrt() } else { 1.0 };
-    let mut lattices = candidate_supercells_stretched(&rs.prepared, &rr.prepared, p, k, stretch);
-    if distinct {
-        lattices = distinct_placements(lattices, r, &framework, &rr);
-    }
-    let search = Search::new(x, r, (&rs, &rr), p, k);
-    let frames: Vec<Frame> = lattices.iter().filter_map(|m| search.frame(m)).collect();
-    let (l, best) = search.best(&frames)?;
+    let (l, best) = best.placement?;
     accepted(&best.score, x.natoms()).then(|| search.report(&frames[l], &best))?
 }
 
-/// One lattice per class of `lattices` that differ by a symmetry operation S of the
-/// reference (site kinds included): the ideal sites of S·M are those of M, translated, and
-/// every lattice is searched with the anchor on every reference site, so S·M adds nothing.
-fn distinct_placements(lattices: Vec<Matrix3<i32>>, r: &Reference, framework: &PrepOptions, rr: &Reduced) -> Vec<Matrix3<i32>> {
+/// Point-group operations of the reference with site kinds as species, in the basis of
+/// `rr` (none if the labelled cell reduces to another basis).
+fn reference_symmetry(r: &Reference, framework: &PrepOptions, rr: &Reduced) -> Vec<Matrix3<i32>> {
     let mut kinds: Vec<(&Vec<i32>, bool)> = r.kinds.allowed.iter().zip(r.kinds.vacancy_ok.iter().copied()).collect();
     kinds.sort_unstable();
     kinds.dedup();
@@ -83,9 +88,118 @@ fn distinct_placements(lattices: Vec<Matrix3<i32>>, r: &Reference, framework: &P
     let labelled = Xtal { species: (0..r.cell.natoms()).map(class).collect(), ..r.cell.clone() };
     let rk = prepare_cell(&labelled, &PrepOptions { ignore_species: false, ..*framework });
     if rk.basis != rr.basis {
-        return lattices;
+        return Vec::new();
     }
-    let ops = &symmetry(&rk.prepared).ops;
+    symmetry(&rk.prepared).ops.clone()
+}
+
+/// Length tolerances of the searches for supercells, as fractions of `ltol`, the last
+/// being the tolerance itself: halving steps from 1/32 (0.6% at pymatgen's default),
+/// below the strain a relaxation leaves in a cell, so the usual case needs one pass over
+/// few lattice vectors.
+const STRAIN_LEVELS: [f64; 6] = [1.0 / 32.0, 1.0 / 16.0, 1.0 / 8.0, 1.0 / 4.0, 1.0 / 2.0, 1.0];
+
+/// Weight of the isotropic stretch against the change of shape in a supercell's misfit.
+/// A reference whose lattice parameter differs from the structure's (another method or
+/// temperature) stretches every supercell alike, so stretch counts less than shape; but it
+/// must count, or a supercell of another index that needs a large stretch and little
+/// change of shape (one lattice step spread over the cell) beats the right one when the
+/// cell is sheared. With a quarter, the right index stays within `MISFIT_RANGE` of the
+/// least misfit in our tests up to 10% isotropic strain and 4 degrees of shear.
+const STRETCH_WEIGHT: f64 = 0.25;
+
+/// All supercells whose misfit is within this factor of the least are searched, and the
+/// atoms decide between them (see `occupancy::Score`): in a large supercell, a lattice
+/// step spread over the cell changes its shape by about as much as a relaxation strains
+/// it, so at the percent level the lattice alone does not tell the indices apart.
+const MISFIT_RANGE: f64 = 2.0;
+
+/// Misfits that differ by no more than this are equal: those of supercells related by a
+/// symmetry of the reference differ by rounding only.
+const MISFIT_ROUNDING: f64 = 1e-9;
+
+/// Supercells of `b` to search for `a`, by index k, least misfit first: those whose misfit
+/// is within `MISFIT_RANGE` of the least. The misfit of a supercell is the change of shape
+/// it needs to take `a`'s cell (the strain left once the isotropic stretch s to `a`'s
+/// volume is taken out), plus `STRETCH_WEIGHT` times |s - 1|. Only supercells within the
+/// tolerances count: lengths within `ltol` once stretched with `scale`, as they are
+/// without; with `scale`, the stretch is at most 1 + ltol either way. The volume ratio
+/// `ratio` is k s^3, so rounding it to get k fails for large strained supercells.
+fn plausible_supercells(a: &Prepared, b: &Prepared, p: &MatchParams, (ratio, scale): (f64, bool)) -> Vec<(usize, Vec<Matrix3<i32>>)> {
+    let ks = indices(ratio, p.ltol);
+    let la: [f64; 3] = std::array::from_fn(|d| a.lattice.column(d).norm());
+    let fits = |m: &Matrix3<i32>, s: f64| {
+        let bm = b.lattice * m.map(f64::from);
+        let s = if scale { s } else { 1.0 };
+        (0..3).all(|d| (bm.column(d).norm() * s / la[d] - 1.0).abs() <= p.ltol)
+    };
+    // A supercell whose change of shape is e has stretched lengths within a factor 1 + e
+    // of a's, so a search with length tolerance t finds all with e, and so all with a
+    // misfit, up to t / (1 + t): the supercells within range are complete once the range
+    // ends below that. The last level searches the tolerances themselves, so it finds
+    // every supercell that `fits`.
+    for (i, f) in STRAIN_LEVELS.iter().enumerate() {
+        let last = i + 1 == STRAIN_LEVELS.len();
+        let (t, q) = (f * p.ltol, MatchParams { ltol: f * p.ltol, ..*p });
+        let misfits = |&(k, s): &(usize, f64)| {
+            let stretch = if last && !scale { 1.0 } else { s };
+            let ms = candidate_supercells_stretched(a, b, &q, k, stretch).into_iter().filter(move |m| fits(m, s));
+            ms.map(move |m| (misfit(a, b, &m, s), k, m))
+        };
+        let found: Vec<(f64, usize, Matrix3<i32>)> = ks.iter().flat_map(misfits).collect();
+        let range = found.iter().map(|x| x.0).fold(f64::INFINITY, f64::min) * MISFIT_RANGE + MISFIT_ROUNDING;
+        if range <= t / (1.0 + t) || last {
+            return by_index(found.into_iter().filter(|x| x.0 <= range).collect());
+        }
+    }
+    Vec::new()
+}
+
+/// Supercell indices k whose isotropic stretch s, (ratio / k)^(1/3), is at most 1 + ltol
+/// either way, with s.
+fn indices(ratio: f64, ltol: f64) -> Vec<(usize, f64)> {
+    let widest = (1.0 + ltol).powi(3);
+    let ks = (ratio / widest).ceil().max(1.0) as usize..=(ratio * widest).floor() as usize;
+    ks.map(|k| (k, (ratio / k as f64).cbrt())).collect()
+}
+
+/// Misfit of supercell `m` of `b` against `a`, stretched by `s` (see `plausible_supercells`).
+fn misfit(a: &Prepared, b: &Prepared, m: &Matrix3<i32>, s: f64) -> f64 {
+    shape_strain(&a.lattice, &(b.lattice * m.map(f64::from))) + STRETCH_WEIGHT * (s - 1.0).abs()
+}
+
+/// Supercells `(misfit, k, m)` grouped by index, least misfit first; within an index, in
+/// the order found.
+fn by_index(found: Vec<(f64, usize, Matrix3<i32>)>) -> Vec<(usize, Vec<Matrix3<i32>>)> {
+    let mut order: Vec<(f64, usize)> = Vec::new();
+    for &(e, k, _) in &found {
+        match order.iter_mut().find(|o| o.1 == k) {
+            Some(o) => o.0 = o.0.min(e),
+            None => order.push((e, k)),
+        }
+    }
+    order.sort_by(|x, y| x.0.total_cmp(&y.0));
+    order.iter().map(|&(_, k)| (k, found.iter().filter(|x| x.1 == k).map(|x| x.2).collect())).collect()
+}
+
+/// Shape strain of the deformation F = to * from^-1 between lattices (columns matched in
+/// order): the largest deviation from 1 of its principal stretches (square roots of the
+/// eigenvalues of F^T F, so that rotations do not count) once divided by their geometric
+/// mean (which takes out the isotropic stretch).
+fn shape_strain(to: &Matrix3<f64>, from: &Matrix3<f64>) -> f64 {
+    let Some(inv) = from.try_inverse() else {
+        return f64::INFINITY;
+    };
+    let f = to * inv;
+    let stretches = SymmetricEigen::new(f.transpose() * f).eigenvalues.map(|l| l.max(0.0).sqrt());
+    let mean = stretches.product().cbrt();
+    stretches.iter().map(|l| (l / mean - 1.0).abs()).fold(0.0, f64::max)
+}
+
+/// One lattice per class of `lattices` that differ by a symmetry operation S of the
+/// reference (`ops`): the ideal sites of S·M are those of M, translated, and every
+/// lattice is searched with the anchor on every reference site, so S·M adds nothing.
+fn distinct_placements(lattices: Vec<Matrix3<i32>>, ops: &[Matrix3<i32>]) -> Vec<Matrix3<i32>> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for m in lattices {
@@ -167,7 +281,6 @@ struct Search<'a> {
     x: &'a Xtal,
     r: &'a Reference,
     cells: (&'a Reduced, &'a Reduced),
-    k: usize,
     tol2: f64,
     screen2: f64,
     exact: bool,
@@ -176,25 +289,23 @@ struct Search<'a> {
 impl<'a> Search<'a> {
     fn new(x: &'a Xtal, r: &'a Reference, cells: (&'a Reduced, &'a Reduced), p: &MatchParams, k: usize) -> Self {
         let s = &cells.0.prepared;
-        // Site tolerance in units of the ideal site spacing (V/N)^(1/3) of the reference.
+        // Site tolerance in units of the ideal site spacing (V/N)^(1/3) for index k, the
+        // same for every index searched so that their placements compare.
         let n_ideal = (k * cells.1.prepared.frac.len()) as f64;
         let tol = p.stol * (s.lattice.determinant().abs() / n_ideal).cbrt();
         let screen2 = 4.0 * tol * tol;
-        Search { x, r, cells, k, tol2: tol * tol, screen2, exact: rounding_is_exact(&s.lattice, screen2) }
+        Search { x, r, cells, tol2: tol * tol, screen2, exact: rounding_is_exact(&s.lattice, screen2) }
     }
 
     fn atoms(&self) -> &[Vector3<f64>] {
         &self.cells.0.prepared.frac
     }
 
-    /// The frame of reference supercell `m`: the k images of reference site j are ideal
-    /// sites j*k .. j*k + k.
+    /// The frame of reference supercell `m`: the k = |det m| images of reference site j
+    /// are ideal sites j*k .. j*k + k.
     fn frame(&self, m: &Matrix3<i32>) -> Option<Frame> {
         let minv = m.map(f64::from).try_inverse()?;
         let cosets = cell_translations(m, &minv);
-        if cosets.len() != self.k {
-            return None;
-        }
         let refs = &self.cells.1.prepared.frac;
         let ideal: Vec<Vector3<f64>> = refs.iter().flat_map(|f| cosets.iter().map(move |c| minv * (f + c))).collect();
         let grid = SiteGrid::new(&ideal, &self.cells.0.prepared.lattice, self.screen2.sqrt())?;
@@ -236,28 +347,27 @@ impl<'a> Search<'a> {
         })
     }
 
-    /// The best placement over all lattices (index into `frames`) and anchors.
-    fn best(&self, frames: &[Frame]) -> Option<(usize, Placement)> {
+    /// Search the lattices `frames[from..]` over all anchors, keeping the best placement
+    /// (index into `frames`) in `best`.
+    fn search(&self, frames: &[Frame], from: usize, best: &mut Best<(usize, Placement)>) {
         let n = self.atoms().len();
         let score = |p: &(usize, Placement)| p.1.score;
-        let mut best = Best { placement: None };
         for anchor in (0..MAX_ANCHORS).map(|a| a * n / MAX_ANCHORS).filter(|&a| a < n) {
             let bound = |&(l, t): &(usize, Vector3<f64>), limit| self.bound(&frames[l], &t, limit);
-            best.search_split(n, self.seeds(frames, anchor), bound, |&(l, t)| (l, self.evaluate(&frames[l], t)), score);
+            best.search_split(n, self.seeds(frames, from, anchor), bound, |&(l, t)| (l, self.evaluate(&frames[l], t)), score);
             if best.done(score) {
                 break;
             }
         }
-        best.placement
     }
 
     /// Translations putting atom `anchor` on an ideal site (one image per reference site:
     /// the others differ by lattice vectors of the reference), as (frame, translation),
     /// with 1 if the site does not allow the anchor's element.
-    fn seeds(&self, frames: &[Frame], anchor: usize) -> Vec<(usize, (usize, Vector3<f64>))> {
+    fn seeds(&self, frames: &[Frame], from: usize, anchor: usize) -> Vec<(usize, (usize, Vector3<f64>))> {
         let x = self.atoms()[anchor];
         let mut out = Vec::new();
-        for (l, f) in frames.iter().enumerate() {
+        for (l, f) in frames.iter().enumerate().skip(from) {
             for e in (0..f.ideal.len()).step_by(f.k) {
                 out.push((usize::from(self.fit(f, anchor, e).substitution), (l, x - f.ideal[e])));
             }
@@ -359,6 +469,15 @@ mod tests {
         (x.lattice * (a - b).map(|e| e - e.round())).norm()
     }
 
+    /// `x` with its lattice deformed by `f`, atoms at the same fractional coordinates.
+    fn deformed(x: &Xtal, f: &Matrix3<f64>) -> Xtal {
+        Xtal { lattice: f * x.lattice, ..x.clone() }
+    }
+
+    fn shear(degrees: f64) -> Matrix3<f64> {
+        Matrix3::new(1.0, degrees.to_radians().tan(), 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+    }
+
     fn remove(x: &Xtal, gone: &[usize]) -> Xtal {
         let keep: Vec<usize> = (0..x.natoms()).filter(|i| !gone.contains(i)).collect();
         Xtal { lattice: x.lattice, frac: keep.iter().map(|&i| x.frac[i]).collect(), species: keep.iter().map(|&i| x.species[i]).collect() }
@@ -445,6 +564,62 @@ mod tests {
             for &g in &gone {
                 assert!(empty.iter().any(|&e| dist(&full, &full.frac[g], &o.site_pos[e]) < 0.2), "trial {trial}");
             }
+        }
+    }
+
+    #[test]
+    fn level_search_gives_the_supercells_of_a_full_search() {
+        let framework = PrepOptions { primitive: false, scale: false, ignore_species: true, ..OPT };
+        let strains = [Matrix3::identity() * 1.03, Matrix3::identity() * 0.95, shear(2.0) * 1.01, Matrix3::from_diagonal(&Vector3::new(1.01, 1.03, 0.98))];
+        let mut rng = Rng(37);
+        for trial in 0..16 {
+            let x = random_xtal(&mut rng, 2);
+            let shape = [Vector3::new(3.0, 2.0, 2.0), Vector3::new(2.0, 2.0, 1.0)][trial % 2];
+            let s = deformed(&supercell(&x, &Matrix3::from_diagonal(&shape), 0.0, &mut rng), &strains[trial / 2 % 4]);
+            let (a, b) = (prepare_cell(&s, &framework).prepared, prepare_cell(&x, &framework).prepared);
+            let ratio = a.lattice.determinant().abs() / b.lattice.determinant().abs();
+            let scale = trial % 4 < 2;
+            let full: Vec<(f64, usize, Matrix3<i32>)> = indices(ratio, P.ltol)
+                .into_iter()
+                .flat_map(|(k, st)| candidate_supercells_stretched(&a, &b, &P, k, if scale { st } else { 1.0 }).into_iter().map(move |m| (k, st, m)))
+                .map(|(k, st, m)| (misfit(&a, &b, &m, st), k, m))
+                .collect();
+            let range = full.iter().map(|x| x.0).fold(f64::INFINITY, f64::min) * MISFIT_RANGE + MISFIT_ROUNDING;
+            let want = by_index(full.into_iter().filter(|x| x.0 <= range).collect());
+            assert!(!want.is_empty(), "trial {trial}");
+            assert_eq!(plausible_supercells(&a, &b, &P, (ratio, scale)), want, "trial {trial}");
+        }
+    }
+
+    #[test]
+    fn strained_large_supercells_are_found() {
+        // A supercell of k cells strained by e has the volume of k (1 + e)^3 cells, which
+        // rounds to another integer once 3 e k > 1/2: here k = 12 and 64 at 2% strain.
+        let strains = [Matrix3::identity() * 1.02, Matrix3::identity() * 0.98, shear(2.0), Matrix3::from_diagonal(&Vector3::new(1.01, 1.02, 0.99))];
+        let mut rng = Rng(29);
+        for (trial, f) in strains.iter().enumerate() {
+            for shape in [Vector3::new(3.0, 2.0, 2.0), Vector3::new(4.0, 4.0, 4.0)] {
+                let x = random_xtal(&mut rng, 2);
+                let full = supercell(&x, &Matrix3::from_diagonal(&shape), 0.02, &mut rng);
+                let mut s = deformed(&remove(&full, &[5]), f);
+                s.species[0] = 99;
+                let o = occupation(&s, &ordered(&x), &OPT, &P).expect("a strained supercell").occupation;
+                let k = (shape.x * shape.y * shape.z) as usize;
+                assert_eq!(o.site_ref.len(), k * x.natoms(), "trial {trial}, {shape:?}");
+                assert!(o.site_of.iter().all(Option::is_some), "trial {trial}, {shape:?}");
+                let empty: Vec<usize> = (0..o.site_ref.len()).filter(|e| !o.site_of.contains(&Some(*e))).collect();
+                assert_eq!(empty.len(), 1, "trial {trial}, {shape:?}");
+                assert!(dist(&s, &full.frac[5], &o.site_pos[empty[0]]) < 0.2, "trial {trial}, {shape:?}");
+            }
+        }
+        // The issue's reference: two sites per cell, both may be empty (k = 64).
+        let x = Xtal::from_rows([[3.0, 0.0, 0.0], [0.0, 3.6, 0.0], [0.0, 0.0, 4.2]], vec![[0.0; 3], [0.5, 0.3, 0.5]], vec![3, 3]);
+        let r = Reference { cell: x.clone(), kinds: SiteKinds { allowed: vec![vec![3]; 2], vacancy_ok: vec![true; 2] } };
+        for f in [1.005, 1.01, 1.02, 0.98] {
+            let s = deformed(&supercell(&x, &Matrix3::identity().scale(4.0), 0.0, &mut rng), &Matrix3::identity().scale(f));
+            let o = occupation(&s, &r, &OPT, &P).expect("a strained decoration").occupation;
+            assert_eq!(o.site_ref.len(), 128, "strain {f}");
+            assert!(o.site_of.iter().all(Option::is_some), "strain {f}");
         }
     }
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `Matcher.get_occupation` found no match, or searched for minutes, for large strained
+  supercells: the number of reference cells was the rounded volume ratio, which is off
+  once the strain changes the volume by half a cell (a 4×4×4 supercell at 1% strain, a
+  1134-atom NASICON cell at 1%). It now comes from the lattice: the supercells that need
+  the least change of shape, then of volume, to take the structure's cell, with the
+  atoms deciding between close candidates. Strained, sheared and anisotropically
+  deformed supercells with defects are found in milliseconds (the NASICON cell in
+  10–40 ms, against 0.07 s for the unstrained cell before) ([#1]).
+
+[#1]: https://github.com/deng-group/atommatch/issues/1
+
 ## 0.3.0 (2026-12-02)
 
 Defects and disorder relative to a reference structure; everything from 0.2.0 works as

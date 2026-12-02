@@ -118,6 +118,31 @@ def test_disordered_reference():
     assert M.get_occupation(s, mixed).is_decoration
 
 
+def test_strained_supercells():
+    # GitHub issue 1: the volume ratio of k cells strained by e is k (1 + e)^3, which
+    # rounds to another integer for large k; the supercell must still be found, quickly.
+    ref = Structure(Lattice.orthorhombic(3.0, 3.6, 4.2), [{"Li": 0.5}, {"Li": 0.5}], [[0, 0, 0], [0.5, 0.3, 0.5]])
+    ordered = Structure(ref.lattice, ["Li", "Li"], ref.frac_coords)
+    matcher = atommatch.Matcher(ltol=0.2, angle_tol=5)
+    for shape in ([3, 2, 2], [4, 4, 4]):
+        cell = ordered.copy()
+        cell.make_supercell(shape)
+        for strain in (1.005, 1.01, 1.02, 0.98):
+            strained = Structure(Lattice(cell.lattice.matrix * strain), cell.species, cell.frac_coords)
+            occ = matcher.get_occupation(strained, ref)
+            assert occ is not None and len(occ.occupation) == len(cell), (shape, strain)
+            assert occ.is_decoration and round(abs(np.linalg.det(occ.supercell_matrix))) == np.prod(shape)
+    # With defects, sheared, in another setting: rock salt 3x3x3 (k = 27 conventional cells).
+    rocksalt = Structure.from_spacegroup("Fm-3m", Lattice.cubic(4.2), ["Na", "Cl"], [[0, 0, 0], [0.5, 0.5, 0.5]])
+    cell = rocksalt * (3, 3, 3)
+    cell.remove_sites([3])
+    cell.append("Na", [0.25 / 3] * 3)
+    deform = np.array([[1.02, 0.03, 0], [0, 1.02, 0], [0, 0, 1.02]])
+    s = disguise(Structure(Lattice(cell.lattice.matrix @ deform), cell.species, cell.frac_coords), np.random.default_rng(5), noise=0.05)
+    occ = M.get_occupation(s, rocksalt)
+    assert (len(occ.occupation), len(occ.vacancies), len(occ.substitutions), len(occ.interstitials)) == (216, 1, 0, 1)
+
+
 def test_no_match_and_bad_arguments():
     rocksalt = prototypes()["rocksalt"]
     long = Structure(Lattice.tetragonal(2.5, 20), ["Na", "Cl"], [[0, 0, 0], [0.5, 0.5, 0.5]])

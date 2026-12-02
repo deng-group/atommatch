@@ -136,8 +136,12 @@ occ.supercell_matrix                               # S: parent.make_supercell(S)
 ```
 
 The structure's cell must be a supercell of the reference cell, of any size and in
-any setting; both are used as given. An atom is on a site when it is within `stol`
-times the ideal site spacing (V/N)^(1/3) of it, N being the number of ideal sites.
+any setting; both are used as given. It may be strained: the number of reference cells
+it holds comes from the lattice (the supercells that need the least change of shape,
+then of volume, to take its cell), not from rounding the volume ratio, which is wrong
+already for a 4×4×4 supercell strained by 1%. An atom is on a site when it is
+within `stol` times the ideal site spacing (V/N)^(1/3) of it, N being the number of
+ideal sites.
 Sites are matched by position: elements only decide between placements that put
 equally many atoms on sites, so a wrong element on a site is reported as a
 substitution.
