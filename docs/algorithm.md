@@ -39,6 +39,11 @@ For each reduced vector of A, collect integer combinations `n` of B's vectors wi
 vectors. Triples are kept when all three angles agree within `angle_tol` and
 `|det M| = 1` (both cells are primitive with equal atom counts).
 
+**Supercells.** With `attempt_supercell=True`, cells whose compositions are `k` times
+apart are compared too: B (the smaller) is searched as supercells, keeping triples
+with `|det M| = k`. In site matching each B site then appears `k` times, once per
+lattice vector of B inside the supercell, and the rest is unchanged.
+
 **Symmetry.** If A has point-group operations S, lattice M·S compares the same
 pair as M, with A moved by one of its own symmetries. So only one lattice per orbit
 {M·S} is searched. A cubic A has 48 equivalent lattices, which become one. To keep
@@ -50,7 +55,8 @@ structures, which otherwise check every candidate.
 ## 3. Site matching
 
 For each candidate `M`, B's fractional coordinates are re-expressed as
-`M⁻¹ f`. Distances use the **averaged metric** `(G_A + G_B)/2`, so the comparison
+`M⁻¹ f` (for a supercell, `M⁻¹ (f + n)` for each of the `k` lattice vectors `n` of B
+inside it). Distances use the **averaged metric** `(G_A + G_B)/2`, so the comparison
 does not depend on how either structure is oriented in space.
 
 Translations are anchored: one site of the least-populated species of A is placed

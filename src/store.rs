@@ -9,7 +9,7 @@
 //!
 //! Version 2 (this build; version 1 files are still read): the first options byte holds
 //! flags (bit 0 primitive cell, bit 1 ignore species; version 1 stored only bit 0), and
-//! crystal headers end with a byte of matching flags (none defined yet, written 0).
+//! crystal headers end with a byte of matching flags (bit 0 attempt supercell).
 
 use crate::ablation::Disabled;
 use crate::lattice::MatchParams;
@@ -23,6 +23,7 @@ pub const VERSION: u32 = 2;
 const MIN_VERSION: u32 = 1;
 const OPT_PRIMITIVE: u8 = 1;
 const OPT_IGNORE_SPECIES: u8 = 2;
+const MATCH_ATTEMPT_SUPERCELL: u8 = 1;
 pub const KIND_CRYSTAL: u8 = 0;
 pub const KIND_MOLECULE: u8 = 1;
 
@@ -221,10 +222,13 @@ pub fn read_header(r: &mut Reader) -> Result<Header, FormatError> {
         KIND_CRYSTAL => {
             let opt = read_options(r)?;
             let (ltol, angle_tol) = (r.f64()?, r.f64()?);
-            if v >= 2 && r.u8()? != 0 {
+            let flags = if v >= 2 { r.u8()? } else { 0 };
+            if flags & !MATCH_ATTEMPT_SUPERCELL != 0 {
                 return err("unknown matching flags");
             }
-            Ok(Header::Crystal { opt, params: MatchParams { ltol, stol: opt.stol, angle_tol, ..MatchParams::DEFAULT } })
+            let attempt_supercell = flags & MATCH_ATTEMPT_SUPERCELL != 0;
+            let params = MatchParams { ltol, stol: opt.stol, angle_tol, attempt_supercell, ..MatchParams::DEFAULT };
+            Ok(Header::Crystal { opt, params })
         }
         KIND_MOLECULE => {
             let rmsd_tol = r.f64()?;
@@ -243,7 +247,7 @@ pub fn write_crystal_index<T: AsRef<Prepared>>(items: &[T], opt: &PrepOptions, p
     write_options(&mut w, opt);
     w.f64(params.ltol);
     w.f64(params.angle_tol);
-    w.u8(0); // matching flags
+    w.u8(if params.attempt_supercell { MATCH_ATTEMPT_SUPERCELL } else { 0 });
     w.u64(items.len() as u64);
     for p in items {
         write_prepared(&mut w, p.as_ref());
@@ -342,7 +346,7 @@ mod tests {
     fn index_files_roundtrip_and_reject_bad_input() {
         let items: Vec<Prepared> = vec![prepare(&rocksalt(), &OPT), prepare(&zincblende(), &OPT)];
         let opt = PrepOptions { symprec: Some(0.01), ..OPT };
-        let params = MatchParams { ltol: 0.25, angle_tol: 4.0, ..MatchParams::DEFAULT };
+        let params = MatchParams { ltol: 0.25, angle_tol: 4.0, attempt_supercell: true, ..MatchParams::DEFAULT };
         let bytes = write_crystal_index(&items.iter().cloned().map(std::sync::Arc::new).collect::<Vec<_>>(), &opt, &params);
         let mut r = Reader::new(&bytes);
         assert_eq!(read_header(&mut r).unwrap(), Header::Crystal { opt, params });

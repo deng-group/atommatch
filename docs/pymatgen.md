@@ -13,7 +13,7 @@ whenever you need those, or when speed is not the bottleneck.
 
 | | pymatgen `StructureMatcher` | atommatch |
 |---|---|---|
-| Supercells | `attempt_supercell=True` option | primitive reduction only; primitive cells must have equal species counts |
+| Supercells | primitive reduction; `attempt_supercell=True` option | primitive reduction; `attempt_supercell=True` option (same cells give the same verdict and RMS) |
 | Primitive cell | `get_primitive_structure` (fixed tolerance) | own pure-translation search, no refinement; tolerance tied to `stol` by default; moyo as fallback |
 | Distance metric | average lattice | average metric tensor |
 | Reflections | allowed | allowed |
@@ -25,6 +25,9 @@ whenever you need those, or when speed is not the bottleneck.
     The two choose the primitive-cell tolerance differently. pymatgen uses a fixed
     tolerance; atommatch ties it to `stol`. For a conventional cell with added noise
     (for example spinel with 0.05 Å noise), pymatgen's default keeps the 56-atom cell
-    while atommatch reduces it to 14 atoms. The verdicts then differ, unless pymatgen
-    is run with `attempt_supercell=True`. This is why a few benchmark rows show
-    different verdicts.
+    while atommatch reduces it to 14 atoms. The verdicts then differ, unless both are
+    run with `attempt_supercell=True`. This is why a few benchmark rows show
+    different verdicts. With `attempt_supercell=True` on both sides the verdicts agree
+    in our tests; the RMS can still differ, because a reduced cell averages out part
+    of the noise. With `primitive_cell=False` as well, both compare the same cells and
+    the RMS agrees to about 10⁻¹⁰.

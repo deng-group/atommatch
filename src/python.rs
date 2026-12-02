@@ -1,5 +1,5 @@
 use crate::ablation::{self, Disabled};
-use crate::batch::{self, Index};
+use crate::batch::{self, Buckets, Index};
 use crate::matcher::{match_prepared, MatchParams};
 use crate::molecule::{fit_mol, match_mol, prepare_mol, MolParams, Molecule, PreparedMol};
 use crate::structure::{prepare, PrepOptions, Prepared};
@@ -144,6 +144,15 @@ impl CoreMatcher {
     }
 }
 
+/// Which structures a crystal matcher compares at all.
+fn buckets(p: &MatchParams) -> Buckets {
+    if p.attempt_supercell {
+        Buckets::FormulaUnit
+    } else {
+        Buckets::Composition
+    }
+}
+
 fn disabled_from(names: &[String]) -> PyResult<Disabled> {
     Disabled::from_names(names).map_err(PyValueError::new_err)
 }
@@ -167,7 +176,7 @@ fn pairwise<T: Sync, R: Send, F: Fn(&T, &T) -> R + Sync>(a: &[T], b: &[T], f: F)
 #[pymethods]
 impl CoreMatcher {
     #[new]
-    #[pyo3(signature = (ltol=0.2, stol=0.3, angle_tol=5.0, primitive_cell=true, scale=true, symprec=None, ignore_species=false, disable=Vec::new()))]
+    #[pyo3(signature = (ltol=0.2, stol=0.3, angle_tol=5.0, primitive_cell=true, scale=true, symprec=None, ignore_species=false, attempt_supercell=false, disable=Vec::new()))]
     #[allow(clippy::too_many_arguments, reason = "one argument per keyword of the Python constructor")]
     fn new(
         ltol: f64,
@@ -177,11 +186,12 @@ impl CoreMatcher {
         scale: bool,
         symprec: Option<f64>,
         ignore_species: bool,
+        attempt_supercell: bool,
         disable: Vec<String>,
     ) -> PyResult<Self> {
         let disabled = disabled_from(&disable)?;
         Ok(Self {
-            params: MatchParams { ltol, stol, angle_tol, disabled },
+            params: MatchParams { ltol, stol, angle_tol, attempt_supercell, disabled },
             prep: PrepOptions { primitive: primitive_cell, scale, symprec, stol, ignore_species, disabled },
         })
     }
@@ -224,7 +234,7 @@ impl CoreMatcher {
     fn group(&self, py: Python<'_>, structs: Vec<XIn>) -> PyResult<Vec<usize>> {
         let preps = self.resolve(py, structs)?;
         let params = self.params;
-        Ok(py.detach(|| batch::group(&preps, |r, i| match_prepared(r, i, &params, true).is_some())))
+        Ok(py.detach(|| batch::group(&preps, buckets(&params), |r, i| match_prepared(r, i, &params, true).is_some())))
     }
 }
 
@@ -238,7 +248,8 @@ pub struct CoreIndex {
 impl CoreIndex {
     #[new]
     fn new(matcher: Py<CoreMatcher>) -> Self {
-        Self { matcher, index: Index::default() }
+        let index = Index::new(buckets(&matcher.get().params));
+        Self { matcher, index }
     }
 
     fn add(&mut self, py: Python<'_>, structs: Vec<XIn>) -> PyResult<()> {
@@ -314,6 +325,7 @@ fn _index_header<'py>(py: Python<'py>, path: PathBuf) -> PyResult<(&'static str,
             d.set_item("scale", opt.scale)?;
             d.set_item("symprec", opt.symprec)?;
             d.set_item("ignore_species", opt.ignore_species)?;
+            d.set_item("attempt_supercell", params.attempt_supercell)?;
             Ok(("crystal", d))
         }
         Header::Molecule { params } => {
@@ -458,7 +470,7 @@ impl CoreMolMatcher {
     fn group(&self, py: Python<'_>, mols: Vec<MIn>) -> PyResult<Vec<usize>> {
         let preps = resolve_mols(py, mols)?;
         let params = self.params;
-        Ok(py.detach(|| batch::group(&preps, |r, i| fit_mol(r, i, &params))))
+        Ok(py.detach(|| batch::group(&preps, Buckets::Composition, |r, i| fit_mol(r, i, &params))))
     }
 }
 

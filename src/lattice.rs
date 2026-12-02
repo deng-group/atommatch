@@ -12,13 +12,17 @@ pub struct MatchParams {
     pub stol: f64,
     /// Lattice-angle tolerance in degrees.
     pub angle_tol: f64,
+    /// Also match cells whose compositions differ by an integer factor k, by trying the
+    /// supercells of the smaller cell with k times its volume.
+    pub attempt_supercell: bool,
     /// Optimisations switched off (ablation builds only; always empty otherwise).
     pub disabled: Disabled,
 }
 
 impl MatchParams {
     /// pymatgen's `StructureMatcher` defaults.
-    pub const DEFAULT: Self = Self { ltol: 0.2, stol: 0.3, angle_tol: 5.0, disabled: Disabled::NONE };
+    pub const DEFAULT: Self =
+        Self { ltol: 0.2, stol: 0.3, angle_tol: 5.0, attempt_supercell: false, disabled: Disabled::NONE };
 }
 
 impl Default for MatchParams {
@@ -35,9 +39,14 @@ fn angle_deg(u: &Vector3<f64>, v: &Vector3<f64>) -> f64 {
 /// A lattice vector of B: integer coefficients, Cartesian vector, length.
 type Candidate = (Vector3<i32>, Vector3<f64>, f64);
 
-/// Integer supercell matrices M (columns) such that `b.lattice * M` matches `a.lattice`
-/// within the length/angle tolerances and |det M| == 1.
+/// Integer matrices M (columns) such that `b.lattice * M` matches `a.lattice` within the
+/// length/angle tolerances and |det M| == 1: the bases of B's lattice that look like A's.
 pub fn candidate_lattices(a: &Prepared, b: &Prepared, p: &MatchParams) -> Vec<Matrix3<i32>> {
+    candidate_supercells(a, b, p, 1)
+}
+
+/// As `candidate_lattices`, for supercells of B: |det M| == `k`.
+pub fn candidate_supercells(a: &Prepared, b: &Prepared, p: &MatchParams, k: usize) -> Vec<Matrix3<i32>> {
     let la = [a.lattice.column(0).norm(), a.lattice.column(1).norm(), a.lattice.column(2).norm()];
     let ang_a = [
         angle_deg(&a.lattice.column(1).into(), &a.lattice.column(2).into()),
@@ -91,7 +100,7 @@ pub fn candidate_lattices(a: &Prepared, b: &Prepared, p: &MatchParams) -> Vec<Ma
             let x = n0.map(|e| e as i64).cross(&n1.map(|e| e as i64));
             for (n2, v2, l2) in &cands[2] {
                 let det = x.dot(&n2.map(|e| e as i64));
-                if det.abs() != 1 || !within(v1, *l1, v2, *l2, c12) || !within(v0, *l0, v2, *l2, c02) {
+                if det.unsigned_abs() != k as u64 || !within(v1, *l1, v2, *l2, c12) || !within(v0, *l0, v2, *l2, c02) {
                     continue;
                 }
                 out.push(Matrix3::from_columns(&[*n0, *n1, *n2]));

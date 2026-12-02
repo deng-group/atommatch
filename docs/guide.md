@@ -29,7 +29,7 @@ Inputs can be mixed in one call. Disordered (partial-occupancy) structures are r
 ```python
 m = atommatch.Matcher(ltol=0.2, stol=0.3, angle_tol=5.0,
                       primitive_cell=True, scale=True, symprec=None,
-                      ignore_species=False)
+                      ignore_species=False, attempt_supercell=False)
 ```
 
 | Parameter | Meaning |
@@ -41,6 +41,7 @@ m = atommatch.Matcher(ltol=0.2, stol=0.3, angle_tol=5.0,
 | `scale` | normalise volume per atom (ignore uniform expansion) |
 | `symprec` | Å tolerance for finding the primitive cell; `None` (default) uses `0.5 × stol × (V/N)^(1/3)`, so a noisy supercell reduces whenever it would match its primitive cell |
 | `ignore_species` | compare frameworks only (see below) |
+| `attempt_supercell` | also match cells whose sizes differ by an integer factor (see below) |
 
 Defaults equal pymatgen's `StructureMatcher` defaults. For relaxed-structure
 de-duplication a tighter `stol` (0.1–0.2) is often more appropriate.
@@ -61,6 +62,25 @@ m.fit(rocksalt, zincblende)             # False: different frameworks
 Species are dropped before the primitive cell is found, so the primitive cell is the
 framework's own (rock salt, for example, becomes simple cubic with one atom). Prepared
 handles then report the composition as `[(0, n)]`.
+
+### Supercells
+
+A supercell matches its primitive cell by default, because both are reduced to the
+primitive cell first. That fails when the supercell no longer reduces: when its atoms
+are displaced by more than `symprec`, or it is a superstructure, the reduced cells differ in size
+and are not compared at all. With `attempt_supercell=True`, cells whose compositions
+are `k` times apart are compared too: the larger one against every supercell of the
+smaller one with `k` times its volume, like pymatgen's `attempt_supercell`.
+
+```python
+m = atommatch.Matcher(attempt_supercell=True)
+m.fit(primitive, distorted_2x2x1)       # True if within stol
+```
+
+Grouping and `Index` then compare structures with the same composition per formula
+unit (Li₂O with Li₄O₂), not only the same composition. Supercell comparisons try more
+lattices, so they are slower than comparisons of equal cells; comparisons of equal
+cells are unaffected.
 
 ## Pairwise comparison
 
@@ -92,7 +112,7 @@ R = m.get_rms_matrix(a_list, b_list)  # rms of each match, NaN where no match
 
 A handle is tied to the preparation options `primitive_cell`, `scale`, `symprec`,
 `stol` and `ignore_species`. Using it with a matcher that differs in any of them raises `ValueError`.
-`ltol` and `angle_tol` may differ. For molecules, `MoleculeMatcher.prepare`,
+`ltol`, `angle_tol` and `attempt_supercell` may differ. For molecules, `MoleculeMatcher.prepare`,
 `fit_matrix` and `get_rmsd_matrix` work the same way, and molecule handles work
 with any tolerance.
 

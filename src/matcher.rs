@@ -3,8 +3,8 @@
 use crate::ablation::{Disabled, Technique};
 use crate::lap;
 pub use crate::lattice::MatchParams;
-use crate::lattice::candidate_lattices;
-use crate::structure::Prepared;
+use crate::lattice::{candidate_lattices, candidate_supercells};
+use crate::structure::{supercell_factor, Prepared};
 use crate::symmetry::distinct_lattices;
 use crate::xtal::shifts;
 use nalgebra::{Matrix3, Vector3};
@@ -188,6 +188,25 @@ impl Frame<'_> {
     }
 }
 
+/// Lattice vectors of B (integer, in B's basis) inside the supercell spanned by the
+/// columns of `m`: one per coset of the supercell lattice, |det m| of them.
+fn cell_translations(m: &Matrix3<i32>, minv: &Matrix3<f64>) -> Vec<Vector3<f64>> {
+    // The cell m [0,1)^3 lies within [lo, hi] on each axis.
+    let lo: [i32; 3] = std::array::from_fn(|i| m.row(i).iter().filter(|&&e| e < 0).sum());
+    let hi: [i32; 3] = std::array::from_fn(|i| m.row(i).iter().filter(|&&e| e > 0).sum());
+    // Inside the cell: fractional coordinates in [0, 1); they are multiples of 1/|det m|.
+    const EPS: f64 = 1e-9;
+    let inside = |n: &Vector3<f64>| (minv * n).iter().all(|&y| (-EPS..1.0 - EPS).contains(&y));
+    let mut out = Vec::new();
+    for i in lo[0]..=hi[0] {
+        for j in lo[1]..=hi[1] {
+            let row = (lo[2]..=hi[2]).map(|k| Vector3::new(i as f64, j as f64, k as f64));
+            out.extend(row.filter(&inside));
+        }
+    }
+    out
+}
+
 /// Everything about one comparison that does not depend on the candidate lattice.
 struct Pair<'a> {
     a: &'a Prepared,
@@ -202,11 +221,13 @@ struct Pair<'a> {
     order: Vec<usize>,
     /// Site range of the anchor species (the least populated one).
     anchor_range: (usize, usize),
+    /// A has `k` times the sites of B; B is searched as supercells of volume k.
+    k: usize,
     disabled: Disabled,
 }
 
 impl<'a> Pair<'a> {
-    fn new(a: &'a Prepared, b: &'a Prepared, p: &MatchParams) -> Self {
+    fn new(a: &'a Prepared, b: &'a Prepared, p: &MatchParams, k: usize) -> Self {
         let ls = 0.5 * (a.length_scale + b.length_scale);
         let tol = p.stol * ls;
         let mut order: Vec<usize> = (0..a.groups.len()).collect();
@@ -221,12 +242,14 @@ impl<'a> Pair<'a> {
             screen2: 4.0 * tol * tol,
             order,
             anchor_range: (s, e),
+            k,
             disabled: p.disabled,
         }
     }
 
     /// Distance frame for B expressed in basis `m` (B's fractional coordinates go to
-    /// `bf`); None if the basis is degenerate.
+    /// `bf`, with the `k` images of each site in the supercell next to each other, so
+    /// that B's species groups line up with A's); None if the basis is degenerate.
     fn frame<'s>(&'s self, m: &Matrix3<i32>, bf: &'s mut Vec<Vector3<f64>>) -> Option<Frame<'s>> {
         let mf = m.map(|e| e as f64);
         let minv = mf.try_inverse()?;
@@ -242,7 +265,15 @@ impl<'a> Pair<'a> {
             None => false,
         };
         bf.clear();
-        bf.extend(self.b.frac.iter().map(|f| minv * f));
+        if self.k == 1 {
+            bf.extend(self.b.frac.iter().map(|f| minv * f));
+        } else {
+            let cosets = cell_translations(m, &minv);
+            if cosets.len() != self.k {
+                return None;
+            }
+            bf.extend(self.b.frac.iter().flat_map(|f| cosets.iter().map(move |c| minv * (f + c))));
+        }
         Some(Frame { a: self.a, bf, u, screen2: self.screen2, exact, disabled: self.disabled })
     }
 
@@ -277,8 +308,11 @@ impl<'a> Pair<'a> {
         let mut bf = std::mem::take(&mut sc.bf);
         let mut found = None;
         if let Some(frame) = self.frame(m, &mut bf) {
+            // The k images of a B site differ by lattice vectors of B, which map B's
+            // supercell onto itself: one image per site gives every distinct translation.
             let (s, e) = self.anchor_range;
-            for (&k, j) in anchors.iter().flat_map(|k| std::iter::repeat(k).zip(s..e)) {
+            let targets = (s..e).step_by(self.k);
+            for (&k, j) in anchors.iter().flat_map(|k| std::iter::repeat(k).zip(targets.clone())) {
                 let Some(res) = self.try_translation(&frame, &(self.a.frac[k] - frame.bf[j]), sc) else {
                     continue;
                 };
@@ -297,19 +331,33 @@ impl<'a> Pair<'a> {
 }
 
 /// Match `b` onto `a`. With `early_exit`, returns the first match found;
-/// otherwise the match with the smallest RMS displacement.
+/// otherwise the match with the smallest RMS displacement. With `p.attempt_supercell`,
+/// cells whose compositions differ by an integer factor are matched too, the larger
+/// against supercells of the smaller.
 pub fn match_prepared(a: &Prepared, b: &Prepared, p: &MatchParams, early_exit: bool) -> Option<MatchResult> {
-    if a.key != b.key {
+    if a.key == b.key {
+        return match_cells(a, b, p, early_exit, 1);
+    }
+    if !p.attempt_supercell {
         return None;
     }
+    if let Some(k) = supercell_factor(&a.key, &b.key) {
+        return match_cells(a, b, p, early_exit, k);
+    }
+    let k = supercell_factor(&b.key, &a.key)?;
+    match_cells(b, a, p, early_exit, k)
+}
+
+/// Match `b`, as supercells of volume `k`, onto `a` (which has k times B's sites).
+fn match_cells(a: &Prepared, b: &Prepared, p: &MatchParams, early_exit: bool, k: usize) -> Option<MatchResult> {
     if a.frac.is_empty() {
         return Some(MatchResult { rms: 0.0, max_dist: 0.0 });
     }
-    let lattices = candidate_lattices(a, b, p);
+    let lattices = if k == 1 { candidate_lattices(a, b, p) } else { candidate_supercells(a, b, p, k) };
     if lattices.is_empty() {
         return None;
     }
-    let pair = Pair::new(a, b, p);
+    let pair = Pair::new(a, b, p, k);
     let default_anchor = [pair.anchor_range.0];
     let mut best = None;
     let mut sc = Scratch::default();
@@ -377,6 +425,73 @@ mod tests {
             }
         }
         assert_eq!(checked, 42);
+    }
+
+    /// Supercell matrices of volume 2 and 3, as column matrices.
+    fn supercell_matrices() -> [Matrix3<f64>; 4] {
+        [
+            Matrix3::new(2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0),
+            Matrix3::new(1.0, -1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0),
+            Matrix3::new(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 3.0),
+            Matrix3::new(1.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0),
+        ]
+    }
+
+    #[test]
+    fn cell_translations_are_one_per_coset() {
+        for m in supercell_matrices() {
+            let mi = m.map(|e| e as i32);
+            let t = cell_translations(&mi, &m.try_inverse().unwrap());
+            assert_eq!(t.len() as f64, m.determinant().abs().round());
+            assert!(t.contains(&Vector3::zeros()));
+        }
+    }
+
+    #[test]
+    fn attempt_supercell_matches_cells_that_do_not_reduce() {
+        // A tight symprec keeps the noisy supercells from reducing to the primitive cell.
+        let tight = PrepOptions { symprec: Some(0.01), ..OPT };
+        let unreduced = PrepOptions { primitive: false, ..OPT };
+        let sp = MatchParams { attempt_supercell: true, ..P };
+        let mut rng = Rng(23);
+        for (trial, m) in supercell_matrices().iter().cycle().take(12).enumerate() {
+            let x = random_xtal(&mut rng, 2 + trial % 3);
+            let k = m.determinant().abs().round() as usize;
+            let noisy = disguise(&supercell(&x, m, 0.1, &mut rng), &unimodular(trial), &mut rng, 0.0);
+            let (small, big) = (prepare(&x, &tight), prepare(&noisy, &tight));
+            assert_eq!(big.frac.len(), k * small.frac.len(), "trial {trial}");
+            assert!(match_prepared(&small, &big, &P, false).is_none());
+            let r = match_prepared(&small, &big, &sp, false).expect("supercell match");
+            assert_eq!(match_prepared(&big, &small, &sp, false), Some(r), "order of the arguments");
+            assert!(match_prepared(&small, &big, &sp, true).is_some());
+            // Reference: the same supercell built explicitly, matched cell to cell. The
+            // supercell search also tries other supercells of volume k, so it can only do better.
+            let explicit = prepare(&supercell(&x, m, 0.0, &mut rng), &unreduced);
+            let r1 = match_prepared(&explicit, &prepare(&noisy, &unreduced), &P, false).expect("explicit match");
+            assert!(r.rms <= r1.rms + 1e-9, "trial {trial}: {} > {}", r.rms, r1.rms);
+        }
+    }
+
+    #[test]
+    fn attempt_supercell_verdict_equals_cell_to_cell_verdict() {
+        // Against an exact supercell of `other`, `x` matches iff it matches `other` itself.
+        let sp = MatchParams { attempt_supercell: true, ..P };
+        let mut rng = Rng(29);
+        let mut matched = 0;
+        for trial in 0..24 {
+            let m = supercell_matrices()[trial % 4];
+            let x = random_xtal(&mut rng, 2 + trial % 4);
+            let other = if trial % 3 == 0 { disguise(&x, &unimodular(trial), &mut rng, 0.05) } else { random_xtal(&mut rng, 2 + trial % 4) };
+            let big = prepare(&supercell(&other, &m, 0.0, &mut rng), &PrepOptions { primitive: false, ..OPT });
+            let direct = match_prepared(&prepare(&x, &OPT), &prepare(&other, &OPT), &P, true).is_some();
+            assert_eq!(match_prepared(&prepare(&x, &OPT), &big, &sp, true).is_some(), direct, "trial {trial}");
+            matched += direct as usize;
+        }
+        assert!((8..24).contains(&matched), "both verdicts must occur ({matched} matches)");
+        // Compositions that are not multiples of each other are never compared.
+        let a = prepare(&rocksalt(), &OPT);
+        let b = prepare(&random_xtal(&mut rng, 3), &OPT);
+        assert!(match_prepared(&a, &b, &sp, false).is_none());
     }
 
     #[test]

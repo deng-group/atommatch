@@ -1,6 +1,6 @@
 //! Shared fixtures for unit tests.
 
-use crate::xtal::Xtal;
+use crate::xtal::{shifts, Xtal};
 use nalgebra::{Matrix3, Vector3};
 
 /// Deterministic xorshift generator returning floats in [0, 1).
@@ -130,4 +130,27 @@ pub fn spinel() -> Xtal {
         sites.iter().map(|s| s.0).collect(),
         sites.iter().map(|s| s.1).collect(),
     )
+}
+
+/// Supercell `x.lattice * m` of `x`, each atom displaced by Cartesian noise uniform in a
+/// cube of half-width `noise` (Å).
+pub fn supercell(x: &Xtal, m: &Matrix3<f64>, noise: f64, rng: &mut Rng) -> Xtal {
+    let lat = x.lattice * m;
+    let minv = m.try_inverse().unwrap();
+    let det = m.determinant().abs().round() as i32;
+    let r = 4;
+    let mut frac = vec![];
+    let mut species = vec![];
+    for (f, &s) in x.frac.iter().zip(&x.species) {
+        for d in shifts(r) {
+            let y = minv * (f + d);
+            if y.iter().all(|&e| (-1e-9..1.0 - 1e-9).contains(&e)) {
+                let jitter = Vector3::new(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5) * (2.0 * noise);
+                frac.push(y + minv * (x.lattice.try_inverse().unwrap() * jitter));
+                species.push(s);
+            }
+        }
+    }
+    assert_eq!(frac.len(), x.natoms() * det as usize);
+    Xtal { lattice: lat, frac, species }
 }

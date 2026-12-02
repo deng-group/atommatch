@@ -124,3 +124,61 @@ def test_ignore_species_changes_only_the_species_test():
     assert framework.prepare([PROTOS["rocksalt"]])[0].composition == [(0, 1)]
     with pytest.raises(ValueError, match="ignore_species"):
         framework.fit(M.prepare([spinel])[0], antisite)
+
+
+# ---------------------------------------------------------------- supercells
+
+SUPERCELLS = [np.diag([2, 1, 1]), [[1, 1, 0], [-1, 1, 0], [0, 0, 1]], np.diag([1, 1, 3]), [[0, 1, 1], [1, 0, 1], [1, 1, 0]]]
+
+
+def _supercell_pairs():
+    """Noisy supercells, some too noisy to reduce to the primitive cell, plus supercells
+    of a different structure with the same formula."""
+    rng = np.random.default_rng(12)
+    bases = [PROTOS[n] for n in ("rocksalt", "wurtzite", "perovskite", "corundum")]
+    bases += [random_structure(rng, ("Li", "Li", "O"), n_fu=2) for _ in range(2)]
+    pairs = []
+    for i, s in enumerate(bases):
+        for j, m in enumerate(SUPERCELLS):
+            pairs.append((f"b{i}-sc{j}", s, disguise(s, rng, noise=[0.0, 0.1, 0.25, 0.4][(i + j) % 4], supercell=m)))
+        pairs.append((f"b{i}-other", s, disguise(bases[(i + 1) % len(bases)], rng, supercell=SUPERCELLS[0])))
+    return pairs
+
+
+SUPERCELL_PAIRS = _supercell_pairs()
+
+
+@pytest.mark.parametrize("name,a,b", SUPERCELL_PAIRS, ids=[p[0] for p in SUPERCELL_PAIRS])
+def test_attempt_supercell_equals_pymatgen_on_the_same_cells(name, a, b):
+    # Without primitive reduction both compare exactly the same cells: same verdict, and
+    # the same RMS (pymatgen's lattice average and ours coincide without strain).
+    r = atommatch.Matcher(attempt_supercell=True, primitive_cell=False).get_rms_dist(a, b)
+    ref = StructureMatcher(attempt_supercell=True, primitive_cell=False).get_rms_dist(a, b)
+    assert (r is None) == (ref is None)
+    if r is not None:
+        assert r[0] == pytest.approx(ref[0], abs=1e-8)
+
+
+@pytest.mark.parametrize("name,a,b", SUPERCELL_PAIRS, ids=[p[0] for p in SUPERCELL_PAIRS])
+def test_attempt_supercell_verdict_equals_pymatgen(name, a, b):
+    # With primitive reduction the cells can differ (atommatch reduces noisy supercells
+    # that pymatgen keeps, averaging out noise), so only the verdicts are compared.
+    m = atommatch.Matcher(attempt_supercell=True)
+    assert m.fit(a, b) == StructureMatcher(attempt_supercell=True).fit(a, b)
+    assert m.fit(b, a) == m.fit(a, b)
+
+
+def test_attempt_supercell_groups_and_indexes(tmp_path):
+    rng = np.random.default_rng(13)
+    s = PROTOS["rocksalt"]
+    noisy = disguise(s, rng, noise=0.4, supercell=np.diag([2, 2, 1]))  # too noisy to reduce
+    plain, sc = atommatch.Matcher(), atommatch.Matcher(attempt_supercell=True)
+    assert len(sc.prepare([noisy])[0]) > len(sc.prepare([s])[0])
+    assert not plain.fit(s, noisy) and sc.fit(s, noisy)
+    assert sc.group_labels([s, PROTOS["cscl"], noisy]) == [0, 1, 0]
+    assert plain.group_labels([s, PROTOS["cscl"], noisy]) == [0, 1, 2]
+    idx = atommatch.Index(sc, [PROTOS["cscl"], s])
+    assert idx.query(noisy) == [1] and idx.query_first([noisy]) == [1]
+    idx.save(tmp_path / "sc.amidx")
+    loaded = atommatch.Index.load(tmp_path / "sc.amidx")
+    assert loaded.matcher.attempt_supercell and loaded.query(noisy) == [1]

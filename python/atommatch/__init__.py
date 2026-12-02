@@ -133,6 +133,13 @@ class Matcher:
         Compare frameworks only: treat all atoms as the same element (like pymatgen's
         ``FrameworkComparator``). The primitive cell is then that of the framework, so
         any arrangement of elements on the same framework matches.
+    attempt_supercell
+        Also match structures whose primitive cells differ in size by an integer
+        factor k (compositions k times apart), by comparing the larger one with all
+        supercells of the smaller one that have k times its volume, as pymatgen's
+        ``attempt_supercell``. Needed when a supercell no longer reduces to the primitive
+        cell, for example because of distortions larger than ``symprec``. Grouping and
+        :class:`Index` then compare structures with equal compositions per formula unit.
 
     Examples
     --------
@@ -143,11 +150,13 @@ class Matcher:
 
     def __init__(self, ltol: float = 0.2, stol: float = 0.3, angle_tol: float = 5.0,
                  primitive_cell: bool = True, scale: bool = True, symprec: Optional[float] = None,
-                 ignore_species: bool = False, *, _disable: Sequence[str] = ()):
+                 ignore_species: bool = False, attempt_supercell: bool = False,
+                 *, _disable: Sequence[str] = ()):
         self.ltol, self.stol, self.angle_tol = ltol, stol, angle_tol
         self.primitive_cell, self.scale, self.symprec = primitive_cell, scale, symprec
-        self.ignore_species = ignore_species
-        self._core = CoreMatcher(ltol, stol, angle_tol, primitive_cell, scale, symprec, ignore_species, list(_disable))
+        self.ignore_species, self.attempt_supercell = ignore_species, attempt_supercell
+        self._core = CoreMatcher(ltol, stol, angle_tol, primitive_cell, scale, symprec, ignore_species,
+                                 attempt_supercell, list(_disable))
 
     def prepare(self, structures: Sequence[Any]) -> List[PreparedStructure]:
         """Prepare structures once for repeated comparisons.

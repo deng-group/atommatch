@@ -11,6 +11,28 @@ use nalgebra::{Matrix3, Vector3};
 /// equal keys are compared.
 pub type Key = Vec<(i32, u32)>;
 
+/// The factor k >= 1 such that `big` has exactly k times as many atoms of each species
+/// as `small`, if there is one.
+pub fn supercell_factor(big: &Key, small: &Key) -> Option<usize> {
+    let (&(_, cb), &(_, cs)) = (big.first()?, small.first()?);
+    let k = cb / cs;
+    let proportional = big.len() == small.len() && big.iter().zip(small).all(|(&(zb, nb), &(zs, ns))| zb == zs && nb == k * ns);
+    (k >= 1 && proportional).then_some(k as usize)
+}
+
+/// Composition per formula unit: counts divided by their greatest common divisor. Cells
+/// that can be supercells of each other have the same formula unit.
+pub fn formula_unit(key: &Key) -> Key {
+    let gcd = |mut a: u32, mut b: u32| {
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        a
+    };
+    let g = key.iter().fold(0, |g, &(_, n)| gcd(g, n)).max(1);
+    key.iter().map(|&(z, n)| (z, n / g)).collect()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PrepOptions {
     pub primitive: bool,
@@ -247,6 +269,20 @@ mod tests {
     use crate::testutil::*;
 
     const OPT: PrepOptions = PrepOptions::DEFAULT;
+
+    #[test]
+    fn supercell_factor_and_formula_unit() {
+        let (small, big): (Key, Key) = (vec![(3, 2), (8, 1)], vec![(3, 8), (8, 4)]);
+        assert_eq!(supercell_factor(&big, &small), Some(4));
+        assert_eq!(supercell_factor(&small, &small), Some(1));
+        assert_eq!(supercell_factor(&small, &big), None);
+        assert_eq!(supercell_factor(&vec![(3, 8), (8, 3)], &small), None);
+        assert_eq!(supercell_factor(&vec![(3, 4), (9, 2)], &small), None);
+        assert_eq!(supercell_factor(&vec![], &small), None);
+        assert_eq!(formula_unit(&big), small);
+        assert_eq!(formula_unit(&vec![(1, 6), (8, 4)]), vec![(1, 3), (8, 2)]);
+        assert_eq!(formula_unit(&vec![]), vec![]);
+    }
 
     #[test]
     fn ignore_species_reduces_the_framework() {

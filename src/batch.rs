@@ -4,6 +4,25 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 
 pub use crate::structure::Key;
+use crate::structure::formula_unit;
+
+/// Which items are compared at all: those with equal compositions, or, when supercells
+/// are attempted, those with equal compositions per formula unit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Buckets {
+    #[default]
+    Composition,
+    FormulaUnit,
+}
+
+impl Buckets {
+    pub fn key(self, k: &Key) -> Key {
+        match self {
+            Buckets::Composition => k.clone(),
+            Buckets::FormulaUnit => formula_unit(k),
+        }
+    }
+}
 
 /// Anything with a composition key; only items with equal keys are compared.
 pub trait Keyed: Sync + Send {
@@ -38,10 +57,10 @@ fn first_hit<F: Fn(usize) -> bool + Sync>(cands: &[usize], test: F) -> Option<us
     k.map(|k| cands[k])
 }
 
-fn buckets<T: Keyed>(items: &[T]) -> HashMap<Key, Vec<usize>> {
+fn buckets<T: Keyed>(items: &[T], by: Buckets) -> HashMap<Key, Vec<usize>> {
     let mut map: HashMap<Key, Vec<usize>> = HashMap::new();
     for (i, p) in items.iter().enumerate() {
-        map.entry(p.key().clone()).or_default().push(i);
+        map.entry(by.key(p.key())).or_default().push(i);
     }
     map
 }
@@ -121,13 +140,14 @@ where
 }
 
 /// Greedy grouping: each item joins the first earlier representative it matches
-/// (`matches(rep, item)`). Returns, for each item, the index of its group's representative.
-pub fn group<T, F>(items: &[T], matches: F) -> Vec<usize>
+/// (`matches(rep, item)`) among the items of its bucket. Returns, for each item, the
+/// index of its group's representative.
+pub fn group<T, F>(items: &[T], by: Buckets, matches: F) -> Vec<usize>
 where
     T: Keyed,
     F: Fn(&T, &T) -> bool + Sync,
 {
-    let bucket_list: Vec<Vec<usize>> = buckets(items).into_values().collect();
+    let bucket_list: Vec<Vec<usize>> = buckets(items, by).into_values().collect();
     let per_bucket = |members: &Vec<usize>| group_bucket(items, members, &matches);
     let results: Vec<Vec<(usize, usize)>> = if items.len() < SMALL_BUCKET {
         bucket_list.iter().map(per_bucket).collect()
@@ -144,27 +164,32 @@ where
 /// A searchable collection of prepared items, bucketed by composition.
 pub struct Index<T: Keyed> {
     pub items: Vec<T>,
-    /// Item indices per composition, ascending.
+    by: Buckets,
+    /// Item indices per bucket key, ascending.
     map: HashMap<Key, Vec<usize>>,
 }
 
 impl<T: Keyed> Default for Index<T> {
     fn default() -> Self {
-        Self { items: Vec::new(), map: HashMap::new() }
+        Self::new(Buckets::default())
     }
 }
 
 impl<T: Keyed> Index<T> {
+    pub fn new(by: Buckets) -> Self {
+        Self { items: Vec::new(), by, map: HashMap::new() }
+    }
+
     pub fn add(&mut self, new: Vec<T>) {
         for p in new {
-            self.map.entry(p.key().clone()).or_default().push(self.items.len());
+            self.map.entry(self.by.key(p.key())).or_default().push(self.items.len());
             self.items.push(p);
         }
     }
 
     /// All stored indices matching `q` (`matches(stored, q)`), ascending.
     pub fn query<F: Fn(&T, &T) -> bool + Sync>(&self, q: &T, matches: F) -> Vec<usize> {
-        let Some(b) = self.map.get(q.key()) else {
+        let Some(b) = self.map.get(&self.by.key(q.key())) else {
             return Vec::new();
         };
         b.par_iter().copied().filter(|&i| matches(&self.items[i], q)).collect()
@@ -172,7 +197,7 @@ impl<T: Keyed> Index<T> {
 
     /// Lowest stored index matching `q`, if any.
     pub fn query_first<F: Fn(&T, &T) -> bool + Sync>(&self, q: &T, matches: F) -> Option<usize> {
-        let b = self.map.get(q.key())?;
+        let b = self.map.get(&self.by.key(q.key()))?;
         first_hit(b, |i| matches(&self.items[i], q))
     }
 }
@@ -206,7 +231,7 @@ mod tests {
         // 0.0 founds a group; 0.5 joins it; 1.2 does not match rep 0.0 (even though it is
         // close to 0.5) so it founds a new group; 1.9 joins 1.2.
         let items = vec![item(1, 0.0), item(1, 0.5), item(1, 1.2), item(1, 1.9)];
-        assert_eq!(group(&items, close), vec![0, 0, 2, 2]);
+        assert_eq!(group(&items, Buckets::Composition, close), vec![0, 0, 2, 2]);
     }
 
     #[test]
@@ -214,6 +239,7 @@ mod tests {
         let items = vec![item(1, 0.0), item(2, 0.0), item(1, 0.1), item(2, 0.1)];
         let labels = group(
             &items,
+            Buckets::Composition,
             |a, b| {
                 assert_eq!(a.key, b.key, "compared items with different keys");
                 close(a, b)
@@ -250,7 +276,7 @@ mod tests {
                     item(1 + (s >> 62) as i32, spread * ((s >> 11) as f64 / (1u64 << 53) as f64))
                 })
                 .collect();
-            assert_eq!(group(&items, close), sequential_greedy(&items), "n {n}");
+            assert_eq!(group(&items, Buckets::Composition, close), sequential_greedy(&items), "n {n}");
         }
     }
 
@@ -258,17 +284,29 @@ mod tests {
     fn group_is_deterministic_with_many_representatives() {
         // the result must equal the sequential greedy rule
         let items: Vec<Item> = (0..200).map(|i| item(1, (i % 40) as f64 * 3.0 + (i / 40) as f64 * 0.1)).collect();
-        let labels = group(&items, close);
+        let labels = group(&items, Buckets::Composition, close);
         for (i, &l) in labels.iter().enumerate() {
             assert_eq!(l, i % 40, "item {i}");
         }
-        assert_eq!(group(&items, close), labels);
+        assert_eq!(group(&items, Buckets::Composition, close), labels);
+    }
+
+    #[test]
+    fn formula_unit_buckets_compare_supercell_compositions() {
+        let sized = |z: i32, n: u32, v: f64| Item { key: vec![(z, n), (8, n)], v };
+        let items = vec![sized(1, 1, 0.0), sized(1, 2, 0.1), sized(2, 2, 0.0), sized(1, 3, 5.0)];
+        assert_eq!(group(&items, Buckets::Composition, close), vec![0, 1, 2, 3]);
+        assert_eq!(group(&items, Buckets::FormulaUnit, close), vec![0, 0, 2, 3]);
+        let mut idx: Index<Item> = Index::new(Buckets::FormulaUnit);
+        idx.add(items);
+        assert_eq!(idx.query(&sized(1, 4, 0.2), close), vec![0, 1]);
+        assert_eq!(idx.query_first(&sized(2, 1, 0.0), close), Some(2));
     }
 
     #[test]
     fn group_handles_empty_input() {
         let items: Vec<Item> = Vec::new();
-        assert!(group(&items, close).is_empty());
+        assert!(group(&items, Buckets::Composition, close).is_empty());
     }
 
     #[test]

@@ -154,9 +154,9 @@ atommatch builds on the ideas of pymatgen's `StructureMatcher` (S. P. Ong et al.
 
 The two make some different design choices for crystals:
 
-- Supercells are handled by reducing to the primitive cell. There is no `attempt_supercell` option, and two structures match only if their primitive cells have the same composition.
+- Supercells are handled by reducing to the primitive cell. Supercells that do not reduce (distorted beyond `symprec`) need `attempt_supercell=True`, which compares the larger cell with the supercells of the smaller one, as in pymatgen.
 - Elements are compared by atomic number, or ignored with `ignore_species=True` (framework matching). Oxidation states, disordered structures and mappings between structures are pymatgen features that atommatch does not have.
-- The primitive-cell tolerance scales with `stol`. For noisy conventional cells this can reduce a cell that pymatgen's default tolerance leaves as it is; in that case the two give different verdicts unless pymatgen is run with `attempt_supercell=True`.
+- The primitive-cell tolerance scales with `stol`. For noisy conventional cells this can reduce a cell that pymatgen's default tolerance leaves as it is; in that case the two give different verdicts unless both are run with `attempt_supercell=True`.
 
 See [Relation to pymatgen](https://deng-group.github.io/atommatch/pymatgen/).
 
