@@ -345,7 +345,7 @@ impl Search<'_> {
     /// Screen counts of `motion` (see `Bound`); None once more than `limit` atoms are
     /// off-site.
     fn bound(&self, motion: &Rigid, limit: usize) -> Option<Bound> {
-        Bound::count(self.xs.len(), limit, |i| {
+        Bound::count(self.xs.len(), limit, self.r.kinds.sites(1), |i| {
             let (mut any, mut allowed) = (false, false);
             self.sites_near(motion, i, self.screen2, |j, _| {
                 any = true;

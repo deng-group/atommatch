@@ -203,38 +203,46 @@ pub fn max_unmatched(n: usize) -> usize {
 }
 
 /// What the screen says about a seed (an alignment that puts an anchor atom exactly on a
-/// site): `off` atoms have no site within the screen radius, `bad` have no site allowing
-/// their element within it.
+/// site): `off` atoms have no site within the screen radius (or are more than there are
+/// sites), `bad` have no site allowing their element within it; `vacancies` and `empty`
+/// are the fewest empty sites (that must be filled, and in all) with `off` atoms off-site.
 ///
 /// For the seed whose anchor sits on its site in an optimal placement, every atom on a site
 /// there is within the screen radius (its own tolerance plus the anchor's), so the optimum
-/// has at least `off` atoms off-site and at least `bad` off-site or substituted.
+/// has at least `off` atoms off-site and at least `bad` off-site or substituted. With
+/// exactly `off` off-site, `n - off` atoms are on sites, which leaves at least `vacancies`
+/// and exactly `empty` sites empty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Bound {
     pub off: usize,
     pub bad: usize,
+    pub vacancies: usize,
+    pub empty: usize,
 }
 
 impl Bound {
-    /// Screen counts over `n` atoms, where `atom(i)` says whether atom i has a site, and a
-    /// site allowing its element, within the screen radius. None once more than `limit`
-    /// atoms are off-site.
-    pub fn count(n: usize, limit: usize, mut atom: impl FnMut(usize) -> (bool, bool)) -> Option<Self> {
-        let mut b = Bound { off: 0, bad: 0 };
+    /// Screen counts over `n` atoms and the ideal sites counted by `sites`, where `atom(i)`
+    /// says whether atom i has a site, and a site allowing its element, within the screen
+    /// radius. None once more than `limit` atoms are off-site.
+    pub fn count(n: usize, limit: usize, sites: Sites, mut atom: impl FnMut(usize) -> (bool, bool)) -> Option<Self> {
+        let floor = n.saturating_sub(sites.total);
+        let (mut off, mut bad) = (0, 0);
         for i in 0..n {
             let (any, allowed) = atom(i);
-            b.off += usize::from(!any);
-            b.bad += usize::from(!allowed);
-            if b.off > limit {
+            off += usize::from(!any);
+            bad += usize::from(!allowed);
+            if off.max(floor) > limit {
                 return None;
             }
         }
-        Some(b)
+        let off = off.max(floor);
+        let on = n - off;
+        Some(Bound { off, bad: bad.max(off), vacancies: sites.must.saturating_sub(on), empty: sites.total - on })
     }
 
     /// Whether a placement from this seed may beat (or tie) score `s` on the counts.
     pub fn can_beat(&self, s: &Score) -> bool {
-        self.off < s.unmatched || (self.off == s.unmatched && self.bad - self.off <= s.substituted)
+        (self.off, self.bad - self.off, self.vacancies, self.empty) <= (s.unmatched, s.substituted, s.vacancies, s.empty)
     }
 }
 
@@ -420,13 +428,23 @@ mod tests {
     fn bounds_admit_exactly_the_scores_they_allow() {
         // A seed with bound b can reach (unmatched u, substituted s) iff u >= off and
         // u + s >= bad; it can beat or tie a best score iff some reachable (u, s) is <= it.
-        for (off, extra, u, s) in (0..81).map(|c| (c / 27, c / 9 % 3, c / 3 % 3, c % 3)) {
-            let b = Bound { off, bad: off + extra };
-            let best = Score { unmatched: u, substituted: s, vacancies: 0, empty: 0, sum_d2: 0.0 };
-            let reachable = (0..6).flat_map(|uu| (0..6).map(move |ss| (uu, ss))).filter(|&(uu, ss)| uu >= b.off && uu + ss >= b.bad);
-            let beats = reachable.clone().any(|(uu, ss)| (uu, ss) <= (u, s));
-            assert_eq!(b.can_beat(&best), beats, "{b:?} vs ({u}, {s})");
+        // With n atoms and the sites below, u atoms off-site leave n - u on sites, so at
+        // least must - (n - u) vacancies and exactly total - (n - u) empty sites.
+        let (n, sites) = (6, Sites { must: 5, total: 7 });
+        let empty = |u: usize| sites.total - (n - u);
+        for c in 0..3usize.pow(5) {
+            let (off, extra, u, s, v) = (c / 81, c / 27 % 3, c / 9 % 3, c / 3 % 3, c % 3);
+            let b = Bound::count(n, n, sites, |i| (i >= off, i >= off + extra)).unwrap();
+            let best = Score { unmatched: u, substituted: s, vacancies: v, empty: empty(u), sum_d2: 0.0 };
+            let reachable = (0..=n).flat_map(|uu| (0..=n).flat_map(move |ss| (0..=n).map(move |vv| (uu, ss, vv))));
+            let beats = reachable
+                .filter(|&(uu, ss, vv)| uu >= off && uu + ss >= off + extra && vv >= sites.must.saturating_sub(n - uu))
+                .any(|(uu, ss, vv)| (uu, ss, vv, empty(uu)) <= (u, s, v, empty(u)));
+            assert_eq!(b.can_beat(&best), beats, "{b:?} vs ({u}, {s}, {v})");
         }
+        // More atoms than sites: the surplus is off-site whatever the screen says.
+        let b = Bound::count(4, 4, Sites { must: 0, total: 3 }, |_| (true, true)).unwrap();
+        assert_eq!((b.off, b.bad, b.empty), (1, 1, 0));
     }
 
     #[test]

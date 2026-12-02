@@ -47,13 +47,19 @@ pub fn candidate_lattices(a: &Prepared, b: &Prepared, p: &MatchParams) -> Vec<Ma
 
 /// As `candidate_lattices`, for supercells of B: |det M| == `k`.
 pub fn candidate_supercells(a: &Prepared, b: &Prepared, p: &MatchParams, k: usize) -> Vec<Matrix3<i32>> {
+    candidate_supercells_stretched(a, b, p, k, 1.0)
+}
+
+/// As `candidate_supercells`, with B stretched isotropically by `s` before its lengths are
+/// compared with A's (angles do not change).
+pub fn candidate_supercells_stretched(a: &Prepared, b: &Prepared, p: &MatchParams, k: usize, s: f64) -> Vec<Matrix3<i32>> {
     let la = [a.lattice.column(0).norm(), a.lattice.column(1).norm(), a.lattice.column(2).norm()];
     let ang_a = [
         angle_deg(&a.lattice.column(1).into(), &a.lattice.column(2).into()),
         angle_deg(&a.lattice.column(0).into(), &a.lattice.column(2).into()),
         angle_deg(&a.lattice.column(0).into(), &a.lattice.column(1).into()),
     ];
-    let lmax = la.iter().cloned().fold(0.0, f64::max) * (1.0 + p.ltol);
+    let lmax = la.iter().cloned().fold(0.0, f64::max) * (1.0 + p.ltol) / s;
     // B's lattice vectors up to lmax: from the per-structure cache when it reaches far
     // enough, otherwise enumerated now.
     let enumerated;
@@ -71,7 +77,7 @@ pub fn candidate_supercells(a: &Prepared, b: &Prepared, p: &MatchParams, k: usiz
     // Per target length: (integer coeffs, vector, length).
     let mut cands: [Vec<Candidate>; 3] = [Vec::new(), Vec::new(), Vec::new()];
     for d in 0..3 {
-        let (lo, hi) = (la[d] * (1.0 - p.ltol), la[d] * (1.0 + p.ltol));
+        let (lo, hi) = (la[d] * (1.0 - p.ltol) / s, la[d] * (1.0 + p.ltol) / s);
         let start = points.partition_point(|q| q.1 < lo);
         for &(n, l) in points[start..].iter().take_while(|q| q.1 <= hi) {
             let n = Vector3::new(n[0] as i32, n[1] as i32, n[2] as i32);
@@ -113,7 +119,7 @@ pub fn candidate_supercells(a: &Prepared, b: &Prepared, p: &MatchParams, k: usiz
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::structure::{prepare, PrepOptions};
+    use crate::structure::{assemble, prepare, PrepOptions};
     use crate::xtal::Xtal;
     use crate::testutil::*;
 
@@ -179,6 +185,29 @@ mod tests {
             c2.sort_by_key(key);
             assert_eq!(c1, c2, "n={n}");
             assert!(!c1.is_empty());
+        }
+    }
+
+    #[test]
+    fn stretched_supercells_are_those_of_the_stretched_reference() {
+        let raw = PrepOptions { primitive: false, scale: false, ..OPT };
+        let mut rng = Rng(17);
+        for trial in 0..4 {
+            let x = random_xtal(&mut rng, 2);
+            let shape = Matrix3::from_diagonal(&Vector3::new(2.0, 2.0, 1.0 + f64::from(trial % 2)));
+            let mut big = supercell(&x, &shape, 0.0, &mut rng);
+            big.lattice *= 1.0 + 0.01 * f64::from(trial);
+            let (a, b) = (prepare(&big, &raw), prepare(&x, &raw));
+            let ratio = a.lattice.determinant().abs() / b.lattice.determinant().abs();
+            let mut found = 0;
+            for k in 2..=10 {
+                let s = (ratio / k as f64).cbrt();
+                let stretched = candidate_supercells_stretched(&a, &b, &P, k, s);
+                let rescaled = assemble(b.lattice * s, b.frac.clone(), b.species.clone(), 1.0);
+                assert_eq!(stretched, candidate_supercells(&a, &rescaled, &P, k), "trial {trial}, k {k}");
+                found += stretched.len();
+            }
+            assert!(found > 0);
         }
     }
 

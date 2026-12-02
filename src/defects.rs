@@ -8,10 +8,10 @@
 //! structure on an ideal site. Elements only decide between assignments that place
 //! equally many atoms (see `occupancy::Score`).
 
-use crate::lattice::{candidate_supercells, MatchParams};
+use crate::lattice::{candidate_supercells_stretched, MatchParams};
 use crate::matcher::{cell_translations, min_image, rounding_is_exact};
 use crate::occupancy::{accepted, assign, score, Best, Bound, Fit, Near, Occupation, Score, SiteKinds};
-use crate::structure::{assemble, prepare_cell, PrepOptions, Prepared, Reduced};
+use crate::structure::{prepare_cell, PrepOptions, Reduced};
 use crate::symmetry::symmetry;
 use crate::xtal::{integer_inverse, wrap, Xtal};
 use nalgebra::{Matrix3, Vector3};
@@ -61,8 +61,8 @@ fn occupation_over(x: &Xtal, r: &Reference, (opt, p): (&PrepOptions, &MatchParam
     }
     let k = ratio.round() as usize;
     // Scaling: the reference supercell gets the structure's volume.
-    let reference = if opt.scale { rescaled(&rr.prepared, (ratio / k as f64).cbrt()) } else { rr.prepared.clone() };
-    let mut lattices = candidate_supercells(&rs.prepared, &reference, p, k);
+    let stretch = if opt.scale { (ratio / k as f64).cbrt() } else { 1.0 };
+    let mut lattices = candidate_supercells_stretched(&rs.prepared, &rr.prepared, p, k, stretch);
     if distinct {
         lattices = distinct_placements(lattices, r, &framework, &rr);
     }
@@ -95,11 +95,6 @@ fn distinct_placements(lattices: Vec<Matrix3<i32>>, r: &Reference, framework: &P
         }
     }
     out
-}
-
-/// `p` with its lattice multiplied by `f`.
-fn rescaled(p: &Prepared, f: f64) -> Prepared {
-    assemble(p.lattice * f, p.frac.clone(), p.species.clone(), p.length_scale)
 }
 
 /// One candidate lattice: the reference supercell `m` and its ideal sites in the
@@ -231,7 +226,7 @@ impl<'a> Search<'a> {
     /// Screen counts of translation `t` (see `Bound`); None once more than `limit` atoms
     /// are off-site.
     fn bound(&self, f: &Frame, t: &Vector3<f64>, limit: usize) -> Option<Bound> {
-        Bound::count(self.atoms().len(), limit, |i| {
+        Bound::count(self.atoms().len(), limit, self.r.kinds.sites(f.k), |i| {
             let (mut any, mut allowed) = (false, false);
             self.sites_near(f, t, i, self.screen2, |e, _| {
                 any = true;
