@@ -1,14 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-02)
+
+Defects and disorder relative to a reference structure; everything from 0.2.0 works as
+before.
 
 - `Matcher.get_occupation(structure, reference)` and
   `MoleculeMatcher.get_occupation(molecule, reference)`: which sites of a reference (an
   ideal parent crystal, cluster or molecule) a structure occupies, with vacancies,
-  substitutions and interstitials, per-site occupation and per-atom distances. The
-  reference may be a disordered pymatgen structure; `Occupation.is_decoration` says
-  whether an ordered snapshot is a valid decoration of it. For crystals with vacancies,
-  the mappings agree with pymatgen's `allow_subset=True` in our tests.
+  substitutions and interstitials, per-site occupation and per-atom distances. Atom
+  counts may differ; for crystals, the structure's cell may be any supercell of the
+  reference cell. For crystals with vacancies, the mappings agree with pymatgen's
+  `allow_subset=True` in our tests.
+- Disordered references: the reference may be a pymatgen structure with partial
+  occupancies; `Occupation.is_decoration` says whether an ordered snapshot is a valid
+  decoration of it.
+- Speed: a 448-atom spinel supercell with an interstitial takes 50 ms; mixed-element
+  clusters take about 20 ms at 55 atoms and 0.7 s at 309.
+- Index files and pickled handles are unchanged (format version 2).
 
 ## 0.2.0 (2026-12-02)
 
