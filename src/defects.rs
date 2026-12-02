@@ -29,8 +29,18 @@ pub struct Reference {
 pub struct CrystalOccupation {
     /// Integer matrix C (columns): `reference.lattice * C` spans the structure's cell.
     pub supercell: Matrix3<i32>,
+    /// Fractional coordinates, in the structure's cell, of the reference's origin.
+    pub translation: Vector3<f64>,
     /// Ideal sites in the structure's fractional coordinates, ordered by reference site.
     pub occupation: Occupation,
+}
+
+/// A known placement of the reference in the structure, in the terms of
+/// `CrystalOccupation`: the supercell, and the translation if that is known too.
+#[derive(Clone, Copy, Debug)]
+pub struct Fixed {
+    pub supercell: Matrix3<i32>,
+    pub translation: Option<Vector3<f64>>,
 }
 
 /// Translation refinements after the first assignment: the assignment settles within a
@@ -46,6 +56,42 @@ const MAX_ANCHORS: usize = 4;
 /// tolerances, or fewer than half of the atoms sit on sites.
 pub fn occupation(x: &Xtal, r: &Reference, opt: &PrepOptions, p: &MatchParams) -> Option<CrystalOccupation> {
     occupation_over(x, r, (opt, p), true)
+}
+
+/// `occupation` in a known supercell: without a translation, only translations are
+/// searched; with one, the atoms are only assigned to the sites it gives, so that every
+/// structure of a series gets the same ideal sites, in the same order. None if the
+/// supercell does not fit `x`'s lattice or fewer than half of the atoms sit on sites.
+pub fn occupation_fixed(x: &Xtal, r: &Reference, (opt, p): (&PrepOptions, &MatchParams), fixed: &Fixed) -> Option<CrystalOccupation> {
+    let (_, rs, rr) = framework_cells(x, r, opt)?;
+    let m = integer_inverse(&rr.basis)? * fixed.supercell * rs.basis;
+    if !strain_fits(&rs.prepared.lattice, &(rr.prepared.lattice * m.map(f64::from)), p.ltol, opt.scale) {
+        return None;
+    }
+    let k = m.map(f64::from).determinant().abs().round() as usize;
+    let search = Search::new(x, r, (&rs, &rr), p, k);
+    let frames = vec![search.frame(&m)?];
+    let placement = match fixed.translation {
+        Some(t) => search.place(&frames[0], integer_inverse(&rs.basis)?.map(f64::from) * t),
+        None => {
+            let mut best = Best { placement: None };
+            search.search(&frames, 0, &mut best);
+            best.placement?.1
+        }
+    };
+    accepted(&placement.score, x.natoms()).then(|| search.report(&frames[0], &placement))?
+}
+
+/// Whether lattice `to` is lattice `from` strained within `ltol`: every principal stretch
+/// of the deformation between them (rotations do not count) within `ltol` of 1, or of
+/// their geometric mean with `scale`, which may itself be at most 1 + `ltol` either way.
+fn strain_fits(to: &Matrix3<f64>, from: &Matrix3<f64>, ltol: f64, scale: bool) -> bool {
+    let Some(stretches) = principal_stretches(to, from) else {
+        return false;
+    };
+    let mean = if scale { stretches.product().cbrt() } else { 1.0 };
+    let within = |l: f64| (l - 1.0).abs() <= ltol;
+    within(mean) && stretches.iter().all(|&l| within(l / mean))
 }
 
 /// `occupation`, searching one lattice per symmetry class (`distinct`) or all of them.
@@ -191,13 +237,18 @@ fn by_index(found: Vec<(f64, usize, Matrix3<i32>)>) -> Vec<(usize, Vec<Matrix3<i
 /// eigenvalues of F^T F, so that rotations do not count) once divided by their geometric
 /// mean (which takes out the isotropic stretch).
 fn shape_strain(to: &Matrix3<f64>, from: &Matrix3<f64>) -> f64 {
-    let Some(inv) = from.try_inverse() else {
+    let Some(stretches) = principal_stretches(to, from) else {
         return f64::INFINITY;
     };
-    let f = to * inv;
-    let stretches = SymmetricEigen::new(f.transpose() * f).eigenvalues.map(|l| l.max(0.0).sqrt());
     let mean = stretches.product().cbrt();
     stretches.iter().map(|l| (l / mean - 1.0).abs()).fold(0.0, f64::max)
+}
+
+/// Principal stretches of the deformation F = to * from^-1: square roots of the
+/// eigenvalues of F^T F, which rotations leave unchanged. None if `from` is singular.
+fn principal_stretches(to: &Matrix3<f64>, from: &Matrix3<f64>) -> Option<Vector3<f64>> {
+    let f = to * from.try_inverse()?;
+    Some(SymmetricEigen::new(f.transpose() * f).eigenvalues.map(|l| l.max(0.0).sqrt()))
 }
 
 /// One lattice per class of `lattices` that differ by a symmetry operation S of the
@@ -222,6 +273,9 @@ struct Frame {
     /// Number of images of each reference site: the volume ratio of `m`.
     k: usize,
     ideal: Vec<Vector3<f64>>,
+    /// The lattice points of the reference in the supercell, in its fractional
+    /// coordinates: ideal site e is an image of its reference site by point e % k.
+    points: Vec<Vector3<f64>>,
     grid: SiteGrid,
 }
 
@@ -313,7 +367,8 @@ impl<'a> Search<'a> {
         let refs = &self.cells.1.prepared.frac;
         let ideal: Vec<Vector3<f64>> = refs.iter().flat_map(|f| cosets.iter().map(move |c| minv * (f + c))).collect();
         let grid = SiteGrid::new(&ideal, &self.cells.0.prepared.lattice, self.screen2.sqrt())?;
-        Some(Frame { m: *m, k: cosets.len(), ideal, grid })
+        let points = cosets.iter().map(|c| minv * c).collect();
+        Some(Frame { m: *m, k: cosets.len(), ideal, points, grid })
     }
 
     /// How atom `i` (prepared order) on ideal site `e` counts.
@@ -422,14 +477,20 @@ impl<'a> Search<'a> {
     }
 
     /// The placement in the input's terms: input atom and reference site indices, ideal
-    /// sites in the input cell's fractional coordinates, ordered by reference site.
-    fn report(&self, Frame { m, k, ideal, .. }: &Frame, pl: &Placement) -> Option<CrystalOccupation> {
+    /// sites in the input cell's fractional coordinates, ordered by reference site and
+    /// then by lattice point, so that the order depends on the supercell only.
+    fn report(&self, Frame { m, k, ideal, points, .. }: &Frame, pl: &Placement) -> Option<CrystalOccupation> {
         let (rs, rr) = self.cells;
         let basis = rs.basis.map(f64::from);
         let site_ref: Vec<usize> = (0..ideal.len()).map(|e| rr.order[e / k]).collect();
         let pos: Vec<Vector3<f64>> = ideal.iter().map(|y| (basis * (y + pl.t)).map(wrap)).collect();
+        // Lattice points in the input cell's fractional coordinates are multiples of 1/k:
+        // as integers k * x mod k they compare exactly.
+        let modulus = *k as i64;
+        let point = |e: usize| (basis * points[e % k] * *k as f64).map(|x| (x.round() as i64).rem_euclid(modulus));
+        let key = |e: usize| (site_ref[e], point(e).into());
         let mut order: Vec<usize> = (0..ideal.len()).collect();
-        order.sort_by(|&a, &b| site_ref[a].cmp(&site_ref[b]).then(lex(&pos[a], &pos[b])));
+        order.sort_by_key(|&e| -> (usize, [i64; 3]) { key(e) });
         let mut rank = vec![0; order.len()];
         for (new, &old) in order.iter().enumerate() {
             rank[old] = new;
@@ -448,12 +509,9 @@ impl<'a> Search<'a> {
             site_of,
             distance,
         };
-        Some(CrystalOccupation { supercell: rr.basis * m * integer_inverse(&rs.basis)?, occupation })
+        let (supercell, translation) = (rr.basis * m * integer_inverse(&rs.basis)?, (basis * pl.t).map(wrap));
+        Some(CrystalOccupation { supercell, translation, occupation })
     }
-}
-
-fn lex(a: &Vector3<f64>, b: &Vector3<f64>) -> std::cmp::Ordering {
-    a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)).then(a.z.total_cmp(&b.z))
 }
 
 #[cfg(test)]
@@ -555,6 +613,33 @@ mod tests {
                 assert!((dist(&s, &s.frac[i], &o.site_pos[e]) - o.distance[i]).abs() < 1e-9);
                 assert!(o.distance[i] < 0.2, "trial {trial}: {}", o.distance[i]);
             }
+        }
+    }
+
+    #[test]
+    fn known_supercell_and_translation_reproduce_the_search() {
+        let mut rng = Rng(31);
+        for trial in 0..12 {
+            let x = random_xtal(&mut rng, 2 + trial % 4);
+            let mut s = defect_cell(&mut rng, &x, 0.05);
+            if trial % 2 == 1 {
+                s = remove(&s, &[trial % s.natoms()]);
+            }
+            let found = occupation(&s, &ordered(&x), &OPT, &P).expect("a supercell");
+            let only_supercell = Fixed { supercell: found.supercell, translation: None };
+            let both = Fixed { translation: Some(found.translation), ..only_supercell };
+            for fixed in [only_supercell, both] {
+                let again = occupation_fixed(&s, &ordered(&x), (&OPT, &P), &fixed).expect("fits");
+                let (a, b) = (&found.occupation, &again.occupation);
+                assert_eq!((&a.site_ref, &a.site_of), (&b.site_ref, &b.site_of), "trial {trial}");
+                if fixed.translation.is_some() {
+                    let moved = a.site_pos.iter().zip(&b.site_pos).map(|(p, q)| dist(&s, p, q)).fold(0.0, f64::max);
+                    assert!(moved < 1e-9, "trial {trial}: {moved}");
+                }
+            }
+            // The supercell of another index does not fit the lattice.
+            let wrong = Fixed { supercell: found.supercell * 2, translation: None };
+            assert!(occupation_fixed(&s, &ordered(&x), (&OPT, &P), &wrong).is_none());
         }
     }
 

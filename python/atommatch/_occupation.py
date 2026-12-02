@@ -18,7 +18,8 @@ class Occupation(NamedTuple):
 
     The *ideal sites* are the reference's sites placed in the structure: for a crystal,
     every image of a reference site in the structure's cell (a supercell of the reference
-    cell); for a cluster, the reference sites themselves. Each atom is on at most one
+    cell), ordered by reference site and then by lattice point, so that their order depends
+    on ``supercell_matrix`` only; for a cluster, the reference sites themselves. Each atom is on at most one
     ideal site and each ideal site holds at most one atom.
     """
 
@@ -43,6 +44,11 @@ class Occupation(NamedTuple):
     """Crystals: integer matrix ``S`` such that ``S @ reference_lattice`` is the structure's
     cell, up to rotation and strain (pymatgen: ``reference.make_supercell(S)``). None
     for clusters."""
+    translation: Optional[np.ndarray]
+    """Crystals: fractional coordinates, in the structure's cell, of the reference's origin
+    (where its lattice point at the origin lands). None for clusters. Passed back to
+    :meth:`Matcher.get_occupation` with ``supercell_matrix``, it gives every structure of a
+    series the same ideal sites in the same order."""
 
     @property
     def is_decoration(self) -> bool:
@@ -86,7 +92,8 @@ def _cluster_coords(s):
 
 
 def _occupation(out, numbers: np.ndarray, allowed: List[List[int]], vacancy_ok: List[bool]) -> Occupation:
-    supercell, site_ref, site_pos, site_of, distances = out
+    frame, site_ref, site_pos, site_of, distances = out
+    supercell, translation = (None, None) if frame is None else frame
     site_ref = np.array(site_ref, dtype=np.intp)
     mapping = np.array([-1 if e is None else e for e in site_of], dtype=np.intp)
     on = np.flatnonzero(mapping >= 0)
@@ -105,4 +112,22 @@ def _occupation(out, numbers: np.ndarray, allowed: List[List[int]], vacancy_ok: 
         substitutions=np.array(subs, dtype=np.intp),
         interstitials=np.flatnonzero(mapping < 0),
         supercell_matrix=None if supercell is None else np.array(supercell, dtype=int),
+        translation=None if translation is None else np.array(translation, dtype=float),
     )
+
+
+def _fixed_frame(supercell_matrix: Any, translation: Any) -> Tuple[Any, Any]:
+    """Supercell (nested int lists) and translation (float list) for the core, either None."""
+    if supercell_matrix is None:
+        if translation is not None:
+            raise ValueError("translation needs supercell_matrix")
+        return None, None
+    s = np.asarray(supercell_matrix, dtype=float)
+    if s.shape != (3, 3) or np.any(np.abs(s - np.round(s)) > 0) or round(abs(np.linalg.det(s))) == 0:
+        raise ValueError("supercell_matrix must be a 3x3 integer matrix of nonzero determinant")
+    if translation is None:
+        return np.round(s).astype(int).tolist(), None
+    t = np.asarray(translation, dtype=float)
+    if t.shape != (3,):
+        raise ValueError("translation must have 3 fractional coordinates")
+    return np.round(s).astype(int).tolist(), t.tolist()

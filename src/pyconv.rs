@@ -3,7 +3,7 @@
 
 use crate::ablation::Disabled;
 use crate::cluster::ClusterReference;
-use crate::defects::Reference;
+use crate::defects::{Fixed, Reference};
 use crate::molecule::Molecule;
 use crate::occupancy::{Occupation, SiteKinds};
 use crate::store::FormatError;
@@ -92,13 +92,23 @@ pub fn to_cluster_reference(r: RawReference<RawMol>) -> PyResult<ClusterReferenc
     Ok(ClusterReference { pos: m.pos, kinds })
 }
 
-/// Supercell matrix (rows; crystals only), per ideal site its reference site and
-/// position, per atom its ideal site and distance.
-pub type OccupationOut = (Option<[[i32; 3]; 3]>, Vec<usize>, Vec<[f64; 3]>, Vec<Option<usize>>, Vec<f64>);
+/// Supercell matrix (rows) and translation (crystals only), per ideal site its reference
+/// site and position, per atom its ideal site and distance.
+pub type OccupationOut = (Option<([[i32; 3]; 3], [f64; 3])>, Vec<usize>, Vec<[f64; 3]>, Vec<Option<usize>>, Vec<f64>);
 
-/// `o` for Python; `supercell` (columns) is given in the rows convention.
-pub fn occupation_out(o: Occupation, supercell: Option<Matrix3<i32>>) -> OccupationOut {
-    let rows = supercell.map(|c| std::array::from_fn(|i| std::array::from_fn(|j| c[(j, i)])));
+/// `o` for Python; the supercell (columns) is given in the rows convention.
+pub fn occupation_out(o: Occupation, frame: Option<(Matrix3<i32>, Vector3<f64>)>) -> OccupationOut {
+    let frame = frame.map(|(c, t)| (rows_of(&c), [t.x, t.y, t.z]));
     let pos = o.site_pos.iter().map(|v| [v.x, v.y, v.z]).collect();
-    (rows, o.site_ref, pos, o.site_of, o.distance)
+    (frame, o.site_ref, pos, o.site_of, o.distance)
+}
+
+/// Rows of the transpose of `c`: a supercell matrix in columns, in the rows convention.
+fn rows_of(c: &Matrix3<i32>) -> [[i32; 3]; 3] {
+    std::array::from_fn(|i| std::array::from_fn(|j| c[(j, i)]))
+}
+
+/// A known supercell (rows convention) and translation from Python.
+pub fn to_fixed(supercell: [[i32; 3]; 3], translation: Option<[f64; 3]>) -> Fixed {
+    Fixed { supercell: Matrix3::from_fn(|i, j| supercell[j][i]), translation: translation.map(Vector3::from) }
 }

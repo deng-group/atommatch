@@ -164,6 +164,21 @@ Occupations are not checked against the reference's composition (a snapshot with
 all Li sites filled is still a decoration of `{"Li": 0.5}`); compare `occupation`
 with the occupancies yourself if that matters.
 
+**Series of structures in one cell.** For Monte Carlo frames or NEB images, find the
+supercell once and pass it back with the translation; the others then only have their
+atoms assigned (about 35 ms for 16,000 atoms), all in the same orientation, with the
+same ideal sites in the same order:
+
+```python
+first = m.get_occupation(frames[0], disordered, supercell_matrix=np.diag([8, 8, 8]))
+occs = [m.get_occupation(f, disordered, first.supercell_matrix, first.translation) for f in frames]
+```
+
+Giving only `supercell_matrix` (as here for the first frame) skips the lattice search and
+fixes the orientation: a symmetric reference has several equivalent supercells, and the
+search may return any of them. Ideal sites are ordered by reference site and then by
+lattice point, so their order depends on the supercell only.
+
 For clusters and molecules, see [Molecules](molecules.md#defects-and-disorder).
 
 ## Comparing many pairs: prepare once

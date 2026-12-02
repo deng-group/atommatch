@@ -168,7 +168,7 @@ PUBLIC_API = {
     "MoleculeMatcher": ["fit", "fit_matrix", "get_occupation", "get_rmsd", "get_rmsd_matrix", "group_labels",
                         "group_structures", "prepare"],
     "Occupation": ["distances", "interstitials", "is_decoration", "mapping", "occupation", "site_coords", "site_index",
-                   "substitutions", "supercell_matrix", "vacancies"],
+                   "substitutions", "supercell_matrix", "translation", "vacancies"],
     "PreparedMolecule": ["composition"],
     "PreparedStructure": ["composition"],
     "Transformation": ["mapping", "max_dist", "rms", "rotation", "supercell_matrix", "translation"],

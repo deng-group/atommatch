@@ -143,6 +143,40 @@ def test_strained_supercells():
     assert (len(occ.occupation), len(occ.vacancies), len(occ.substitutions), len(occ.interstitials)) == (216, 1, 0, 1)
 
 
+def test_known_supercell_and_translation():
+    # GitHub issue 2: frames of one cell, read in the orientation they were built in, with
+    # the same ideal sites in the same order, the supercell and translation found once.
+    ref = Structure(Lattice.cubic(4.0), [{"Li": 0.5}, "O"], [[0, 0, 0], [0.5, 0.5, 0.5]])
+    shape = np.diag([3, 3, 3])
+    full = Structure(ref.lattice, ["Li", "O"], ref.frac_coords) * (3, 3, 3)
+    rng = np.random.default_rng(2)
+
+    def frame():
+        s = full.copy()
+        s.remove_sites(list(rng.choice(27, size=10, replace=False)))  # Li sites come first
+        s.perturb(0.05)
+        return Structure(s.lattice, s.species, (s.frac_coords + 0.1) % 1)  # shifted origin
+
+    first = M.get_occupation(frame(), ref, supercell_matrix=shape)
+    assert np.array_equal(first.supercell_matrix, shape) and first.is_decoration
+    for _ in range(3):
+        s = frame()
+        found = M.get_occupation(s, ref)
+        again = M.get_occupation(s, ref, first.supercell_matrix, first.translation)
+        assert np.array_equal(again.site_coords, first.site_coords)
+        assert np.array_equal(again.site_index, first.site_index)
+        assert again.is_decoration and frac_distances(s, again).max() < 0.2
+        # Every atom on the site the full search puts it on (up to the re-centring of the
+        # translation on this frame's atoms, which a fixed translation leaves out).
+        d = found.site_coords[found.mapping] - again.site_coords[again.mapping]
+        assert np.abs(d - np.round(d)).max() < 0.01
+    assert M.get_occupation(s, ref, supercell_matrix=np.diag([3, 3, 2])) is None
+    with pytest.raises(ValueError, match="needs supercell_matrix"):
+        M.get_occupation(s, ref, translation=first.translation)
+    with pytest.raises(ValueError, match="integer"):
+        M.get_occupation(s, ref, supercell_matrix=np.eye(3) * 2.5)
+
+
 def test_no_match_and_bad_arguments():
     rocksalt = prototypes()["rocksalt"]
     long = Structure(Lattice.tetragonal(2.5, 20), ["Na", "Cl"], [[0, 0, 0], [0.5, 0.5, 0.5]])

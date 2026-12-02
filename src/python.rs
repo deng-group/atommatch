@@ -7,9 +7,9 @@ use crate::transform::transformation;
 use crate::xtal::Xtal;
 use numpy::PyArray1;
 use crate::cluster::{cluster_occupation, ClusterParams};
-use crate::defects::occupation;
+use crate::defects::{occupation, occupation_fixed};
 use crate::pyconv::{
-    disabled_from, format_err, occupation_out, pairwise, read_file, reduce, to_cluster_reference, to_mol, to_reference, to_xtal,
+    disabled_from, format_err, occupation_out, to_fixed, pairwise, read_file, reduce, to_cluster_reference, to_mol, to_reference, to_xtal,
     OccupationOut, RawMol, RawReference, RawStruct,
 };
 use crate::store::{self as fmt, Header, Reader, Writer};
@@ -222,12 +222,25 @@ impl CoreMatcher {
     }
 
     /// Which sites of `reference` (a cell that `structure`'s cell is a supercell of) the
-    /// atoms of `structure` occupy; None if no supercell of the reference fits.
-    fn occupation(&self, py: Python<'_>, structure: RawStruct, reference: RawReference<RawStruct>) -> PyResult<Option<OccupationOut>> {
+    /// atoms of `structure` occupy, in the given supercell (rows) and translation if any;
+    /// None if no supercell of the reference fits.
+    #[pyo3(signature = (structure, reference, supercell=None, translation=None))]
+    fn occupation(
+        &self,
+        py: Python<'_>,
+        structure: RawStruct,
+        reference: RawReference<RawStruct>,
+        supercell: Option<[[i32; 3]; 3]>,
+        translation: Option<[f64; 3]>,
+    ) -> PyResult<Option<OccupationOut>> {
         let (x, r) = (to_xtal(&structure)?, to_reference(reference)?);
         let (opt, params) = (self.prep, self.params);
-        let o = py.detach(|| occupation(&x, &r, &opt, &params));
-        Ok(o.map(|o| occupation_out(o.occupation, Some(o.supercell))))
+        let fixed = supercell.map(|s| to_fixed(s, translation));
+        let o = py.detach(|| match fixed {
+            Some(f) => occupation_fixed(&x, &r, (&opt, &params), &f),
+            None => occupation(&x, &r, &opt, &params),
+        });
+        Ok(o.map(|o| occupation_out(o.occupation, Some((o.supercell, o.translation)))))
     }
 
     /// Group labels: index of each structure's group representative.

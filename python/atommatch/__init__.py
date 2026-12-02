@@ -23,7 +23,7 @@ from ._core import (
     PreparedStructure,
     _index_header,
 )
-from ._occupation import Occupation, _cluster_coords, _crystal_coords, _occupation, _reference
+from ._occupation import Occupation, _cluster_coords, _crystal_coords, _fixed_frame, _occupation, _reference
 
 __version__ = _version("atommatch")
 
@@ -263,7 +263,9 @@ class Matcher:
         tr = self.get_transformation(a, b)
         return None if tr is None else tr.mapping
 
-    def get_occupation(self, structure: Any, reference: Any) -> Optional[Occupation]:
+    def get_occupation(
+        self, structure: Any, reference: Any, supercell_matrix: Any = None, translation: Any = None
+    ) -> Optional[Occupation]:
         """Which sites of ``reference`` the atoms of ``structure`` occupy.
 
         Finds vacancies, substitutions and interstitials relative to an ideal parent, or
@@ -283,6 +285,10 @@ class Matcher:
         moved elsewhere. ``ltol``, ``angle_tol`` and ``scale`` apply to the lattice as in
         :meth:`fit`; ``primitive_cell``, ``symprec`` and ``ignore_species`` are not used.
 
+        For a series of structures in the same cell (Monte Carlo frames, NEB images), find
+        the supercell and translation once and pass them back for the others: then only the
+        atoms are assigned, and every structure gets the same ideal sites in the same order.
+
         Parameters
         ----------
         structure
@@ -291,6 +297,13 @@ class Matcher:
             The ideal structure. A pymatgen ``Structure`` may be disordered: a site
             ``{"Li": 0.5}`` may hold Li or be empty, a site ``{"Na": 0.5, "K": 0.5}`` holds
             Na or K. ASE ``Atoms`` and raw tuples are ordered.
+        supercell_matrix
+            Use this supercell (as :attr:`Occupation.supercell_matrix`) instead of searching
+            for one; it must fit the structure's lattice within ``ltol``. A symmetric
+            reference has several equivalent supercells, so this also fixes the orientation.
+        translation
+            With ``supercell_matrix``: use this translation (as
+            :attr:`Occupation.translation`) instead of searching for one.
 
         Returns
         -------
@@ -302,12 +315,14 @@ class Matcher:
         --------
         >>> occ = Matcher().get_occupation(defect_supercell, primitive_parent)
         >>> occ.vacancies, occ.substitutions, occ.interstitials
+        >>> later = Matcher().get_occupation(frame, primitive_parent, occ.supercell_matrix, occ.translation)
         """
         if isinstance(structure, PreparedStructure) or isinstance(reference, PreparedStructure):
             raise TypeError("get_occupation needs the structures themselves, not prepared handles")
         ref, allowed, vacancy_ok = _reference(reference, to_raw, _crystal_coords)
         raw = to_raw(structure)
-        out = self._core.occupation(raw, (ref, allowed, vacancy_ok))
+        fixed = _fixed_frame(supercell_matrix, translation)
+        out = self._core.occupation(raw, (ref, allowed, vacancy_ok), *fixed)
         return None if out is None else _occupation(out, raw[2], allowed, vacancy_ok)
 
     def group_labels(self, structures: Sequence[Any]) -> List[int]:

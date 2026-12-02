@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `Matcher.get_occupation(structure, reference, supercell_matrix, translation)`: a known
+  supercell (and translation, from `Occupation.translation`) instead of the search, for
+  series of structures in one cell, such as Monte Carlo frames or NEB images: the same
+  orientation and the same ideal sites for every frame, and only the atoms are assigned
+  (35 ms for 16,000 atoms) (#2).
+
+### Changed
+
+- Ideal sites of a crystal are ordered by reference site and then by lattice point (was:
+  by position), so their order depends on the supercell only.
+
 ## 0.3.1 (2026-12-02)
 
 ### Fixed
