@@ -61,7 +61,11 @@ m = atommatch.Matcher()        # ltol=0.2, stol=0.3, angle_tol=5, same defaults 
 
 m.fit(a, b)                    # True / False
 m.get_rms_dist(a, b)           # (rms, max_dist) in units of (V/N)^(1/3), or None
+m.get_mapping(a, b)            # for each site of a, the matched site of b, or None
+m.get_transformation(a, b)     # mapping plus supercell matrix, rotation, translation
 ```
+
+Options: `ignore_species=True` compares frameworks only (any elements on the same sites), and `attempt_supercell=True` also matches supercells that do not reduce to the primitive cell.
 
 Structures can be pymatgen `Structure` objects, ASE `Atoms`, or plain arrays:
 
@@ -155,7 +159,7 @@ atommatch builds on the ideas of pymatgen's `StructureMatcher` (S. P. Ong et al.
 The two make some different design choices for crystals:
 
 - Supercells are handled by reducing to the primitive cell. Supercells that do not reduce (distorted beyond `symprec`) need `attempt_supercell=True`, which compares the larger cell with the supercells of the smaller one, as in pymatgen.
-- Elements are compared by atomic number, or ignored with `ignore_species=True` (framework matching). Oxidation states, disordered structures and mappings between structures are pymatgen features that atommatch does not have.
+- Elements are compared by atomic number, or ignored with `ignore_species=True` (framework matching). Oxidation states, disordered structures and subset matching are pymatgen features that atommatch does not have.
 - The primitive-cell tolerance scales with `stol`. For noisy conventional cells this can reduce a cell that pymatgen's default tolerance leaves as it is; in that case the two give different verdicts unless both are run with `attempt_supercell=True`.
 
 See [Relation to pymatgen](https://deng-group.github.io/atommatch/pymatgen/).

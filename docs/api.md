@@ -4,6 +4,8 @@
 
 ::: atommatch.Matcher
 
+::: atommatch.Transformation
+
 ::: atommatch.MoleculeMatcher
 
 ::: atommatch.Index

@@ -191,40 +191,57 @@ fn primitive_cell(x: &Xtal, symprec: f64, disabled: Disabled) -> Option<Xtal> {
 }
 
 pub fn prepare(x: &Xtal, opt: &PrepOptions) -> Prepared {
-    let framework;
-    let x = if opt.ignore_species {
-        framework = Xtal { species: vec![FRAMEWORK_SPECIES; x.natoms()], ..x.clone() };
-        &framework
-    } else {
-        x
-    };
+    let x = with_species(x, opt);
     let base = if opt.primitive && x.natoms() > 1 {
-        primitive_cell(x, opt.symprec_for(x), opt.disabled).unwrap_or_else(|| x.clone())
+        primitive_cell(&x, opt.symprec_for(&x), opt.disabled).unwrap_or_else(|| x.as_ref().clone())
     } else {
-        x.clone()
+        x.into_owned()
     };
-    // Niggli reduction (falls back to the raw lattice on failure).
-    let (lattice, frac) = match (Lattice { basis: base.lattice }).niggli_reduce() {
-        Ok((red, t)) => {
-            let tf = t.map(|e| e as f64);
-            match tf.try_inverse() {
-                Some(tinv) => (red.basis, base.frac.iter().map(|f| (tinv * f).map(wrap)).collect()),
-                None => (base.lattice, base.frac.iter().map(|f| f.map(wrap)).collect()),
-            }
-        }
-        Err(_) => (base.lattice, base.frac.iter().map(|f| f.map(wrap)).collect::<Vec<_>>()),
-    };
-    let n = base.natoms().max(1) as f64;
-    let vol = lattice.determinant().abs();
-    let ls = (vol / n).cbrt();
-    let lattice = if opt.scale { lattice / ls } else { lattice };
+    reduce(&base, opt).prepared
+}
 
-    // Sort sites by species.
-    let mut idx: Vec<usize> = (0..base.natoms()).collect();
-    idx.sort_by_key(|&i| base.species[i]);
-    let frac: Vec<Vector3<f64>> = idx.iter().map(|&i| frac[i]).collect();
-    let species: Vec<i32> = idx.iter().map(|&i| base.species[i]).collect();
-    assemble(lattice, frac, species, if opt.scale { 1.0 } else { ls })
+/// A cell prepared without primitive reduction, with what relates it to the input.
+pub struct Reduced {
+    pub prepared: Prepared,
+    /// Change of basis: the prepared lattice (before scaling) is `input lattice * basis`,
+    /// so prepared fractional coordinates are `basis⁻¹ ·` input ones, up to lattice vectors.
+    pub basis: Matrix3<i32>,
+    /// `order[i]`: index in the input of prepared site `i`.
+    pub order: Vec<usize>,
+}
+
+/// `x` prepared as given, without primitive reduction: for results that refer to the
+/// input's sites (`transform`).
+pub fn prepare_cell(x: &Xtal, opt: &PrepOptions) -> Reduced {
+    reduce(&with_species(x, opt), opt)
+}
+
+/// `x`, with every species replaced by `FRAMEWORK_SPECIES` if species are ignored.
+fn with_species<'a>(x: &'a Xtal, opt: &PrepOptions) -> std::borrow::Cow<'a, Xtal> {
+    if opt.ignore_species {
+        std::borrow::Cow::Owned(Xtal { species: vec![FRAMEWORK_SPECIES; x.natoms()], ..x.clone() })
+    } else {
+        std::borrow::Cow::Borrowed(x)
+    }
+}
+
+/// Niggli reduction (the input lattice if it fails), scaling, and sites sorted by species.
+fn reduce(base: &Xtal, opt: &PrepOptions) -> Reduced {
+    let reduced = (Lattice { basis: base.lattice }).niggli_reduce().ok();
+    let (lattice, basis, tinv) = match reduced.and_then(|(red, t)| Some((red.basis, t, t.map(|e| e as f64).try_inverse()?))) {
+        Some(r) => r,
+        None => (base.lattice, Matrix3::identity(), Matrix3::identity()),
+    };
+    let frac: Vec<Vector3<f64>> = base.frac.iter().map(|f| (tinv * f).map(wrap)).collect();
+    let n = base.natoms().max(1) as f64;
+    let ls = (lattice.determinant().abs() / n).cbrt();
+    let lattice = if opt.scale { lattice / ls } else { lattice };
+    let mut order: Vec<usize> = (0..base.natoms()).collect();
+    order.sort_by_key(|&i| base.species[i]);
+    let frac: Vec<Vector3<f64>> = order.iter().map(|&i| frac[i]).collect();
+    let species: Vec<i32> = order.iter().map(|&i| base.species[i]).collect();
+    let prepared = assemble(lattice, frac, species, if opt.scale { 1.0 } else { ls });
+    Reduced { prepared, basis, order }
 }
 
 /// Build a `Prepared` from a reduced (and possibly scaled) cell whose sites are sorted by

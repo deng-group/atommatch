@@ -3,6 +3,7 @@ use crate::batch::{self, Buckets, Index};
 use crate::matcher::{match_prepared, MatchParams};
 use crate::molecule::{fit_mol, match_mol, prepare_mol, MolParams, Molecule, PreparedMol};
 use crate::structure::{prepare, PrepOptions, Prepared};
+use crate::transform::transformation;
 use crate::xtal::Xtal;
 use nalgebra::{Matrix3, Vector3};
 use numpy::{PyArray1, PyReadonlyArray1, PyReadonlyArray2};
@@ -144,6 +145,9 @@ impl CoreMatcher {
     }
 }
 
+/// Supercell matrix (rows), translation, rotation, mapping, rms, max_dist.
+type TransformOut = ([[i32; 3]; 3], [f64; 3], [[f64; 3]; 3], Vec<usize>, f64, f64);
+
 /// Which structures a crystal matcher compares at all.
 fn buckets(p: &MatchParams) -> Buckets {
     if p.attempt_supercell {
@@ -228,6 +232,29 @@ impl CoreMatcher {
         let params = self.params;
         let out = py.detach(|| pairwise(&pa, &pb, |x, y| match_prepared(x, y, &params, false).map_or(f64::NAN, |r| r.rms)));
         Ok(PyArray1::from_vec(py, out))
+    }
+
+    /// How `b` maps onto `a` (raw structures, `a` at least as large): supercell matrix
+    /// (rows), translation, rotation, mapping, rms and max_dist; None if no match.
+    fn transformation(&self, py: Python<'_>, a: RawStruct, b: RawStruct) -> PyResult<Option<TransformOut>> {
+        let (xa, xb) = (to_xtal(&a)?, to_xtal(&b)?);
+        if xa.natoms() < xb.natoms() {
+            return Err(PyValueError::new_err("the first structure must have at least as many sites as the second"));
+        }
+        let (opt, params) = (self.prep, self.params);
+        let tr = py.detach(|| transformation(&xa, &xb, &opt, &params));
+        Ok(tr.map(|t| {
+            let s = t.supercell.transpose(); // rows convention: S @ lattice rows
+            let r = t.rotation;
+            (
+                std::array::from_fn(|i| std::array::from_fn(|j| s[(i, j)])),
+                [t.translation.x, t.translation.y, t.translation.z],
+                std::array::from_fn(|i| std::array::from_fn(|j| r[(i, j)])),
+                t.mapping,
+                t.result.rms,
+                t.result.max_dist,
+            )
+        }))
     }
 
     /// Group labels: index of each structure's group representative.

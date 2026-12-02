@@ -19,7 +19,7 @@ whenever you need those, or when speed is not the bottleneck.
 | Reflections | allowed | allowed |
 | Species comparison | `ElementComparator` and others, oxidation states | atomic number, or none (`ignore_species=True`, like `FrameworkComparator`; the primitive cell is then the framework's) |
 | Disorder | supported | not supported |
-| Mappings / transformations | `get_mapping`, `get_transformation` | not yet |
+| Mappings / transformations | `get_mapping(superset, subset)`: superset index of each subset site; `get_transformation` (needs `primitive_cell=False`) | `get_mapping(a, b)`: index in `b` of each site of `a` (the inverse of pymatgen's for equal sizes); `get_transformation` returns supercell matrix, rotation, translation and mapping, always on the input cells; no subsets |
 
 !!! note "Noisy conventional cells"
     The two choose the primitive-cell tolerance differently. pymatgen uses a fixed

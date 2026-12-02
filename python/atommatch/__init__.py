@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 from importlib.metadata import version as _version
-from typing import Any, Iterable, List, Optional, Sequence, Tuple, Union
+from typing import Any, Iterable, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -26,7 +26,8 @@ from ._core import (
 
 __version__ = _version("atommatch")
 
-__all__ = ["Matcher", "MoleculeMatcher", "Index", "PreparedStructure", "PreparedMolecule", "to_raw", "to_raw_molecule"]
+__all__ = ["Matcher", "MoleculeMatcher", "Index", "Transformation", "PreparedStructure", "PreparedMolecule", "to_raw",
+           "to_raw_molecule"]
 
 Raw = Tuple[np.ndarray, np.ndarray, np.ndarray]
 
@@ -110,6 +111,34 @@ def _groups_from_labels(items: Sequence[Any], labels: List[int]) -> List[List[An
     return list(groups.values())
 
 
+class Transformation(NamedTuple):
+    """How a structure ``b`` maps onto a structure ``a``, from :meth:`Matcher.get_transformation`.
+
+    With lattices as rows (pymatgen's ``lattice.matrix``, ASE's ``cell``), ``S =
+    supercell_matrix``, ``R = rotation`` and ``t = translation``:
+
+    - ``S @ b_lattice`` is the supercell of ``b`` that matches ``a`` (pymatgen:
+      ``b.make_supercell(S)``); ``|det S| = len(a) / len(b)``.
+    - ``a_lattice ≈ S @ b_lattice @ R.T``, up to strain (and volume, when scaling).
+    - ``a_frac[i] ≈ (b_frac[mapping[i]] + n) @ inv(S) + t`` modulo 1, for some integer
+      vector ``n``.
+    """
+
+    supercell_matrix: np.ndarray
+    """Integer 3×3 matrix ``S``."""
+    translation: np.ndarray
+    """Translation ``t``, in fractional coordinates of ``a``."""
+    rotation: np.ndarray
+    """Orthogonal 3×3 matrix ``R`` acting on Cartesian column vectors; determinant -1
+    means ``a`` is a mirror image of ``b``."""
+    mapping: np.ndarray
+    """For each site ``i`` of ``a``, the index of its matched site in ``b``."""
+    rms: float
+    """RMS displacement, in units of (V/N)^(1/3)."""
+    max_dist: float
+    """Largest displacement, in units of (V/N)^(1/3)."""
+
+
 class Matcher:
     """Pairwise and batch crystal structure matcher.
 
@@ -188,6 +217,50 @@ class Matcher:
             or ``None`` if the structures do not match.
         """
         return self._core.rms_dist(self._raw(a), self._raw(b), False)
+
+    def get_transformation(self, a: Any, b: Any) -> Optional[Transformation]:
+        """How ``b`` maps onto ``a``: supercell matrix, translation, rotation and site mapping.
+
+        The lowest-RMS match is returned. ``a`` may be a supercell of ``b`` (any integer
+        multiple, whatever ``attempt_supercell`` says), but not the other way round.
+
+        The transformation refers to the input sites, so it is computed on the cells as
+        given, without primitive reduction (as pymatgen requires for
+        ``get_transformation``). For a noisy supercell that matches only after reduction
+        averages out its noise, ``fit`` can be True while this returns None.
+
+        Parameters
+        ----------
+        a, b
+            Structures (not prepared handles); ``a`` has at least as many sites.
+
+        Returns
+        -------
+        Transformation or None
+            See :class:`Transformation`; None if the structures do not match.
+
+        Raises
+        ------
+        ValueError
+            If ``a`` has fewer sites than ``b``.
+        """
+        if isinstance(a, PreparedStructure) or isinstance(b, PreparedStructure):
+            raise TypeError("get_transformation needs the structures themselves, not prepared handles")
+        r = self._core.transformation(to_raw(a), to_raw(b))
+        if r is None:
+            return None
+        sc, t, rot, mapping, rms, max_dist = r
+        return Transformation(np.array(sc, dtype=int), np.array(t), np.array(rot),
+                              np.array(mapping, dtype=np.intp), rms, max_dist)
+
+    def get_mapping(self, a: Any, b: Any) -> Optional[np.ndarray]:
+        """For each site of ``a``, the index of its matched site in ``b`` (None if no match).
+
+        Shorthand for ``get_transformation(a, b).mapping``. If ``a`` is a ``k``-fold
+        supercell of ``b``, each site of ``b`` appears ``k`` times.
+        """
+        tr = self.get_transformation(a, b)
+        return None if tr is None else tr.mapping
 
     def group_labels(self, structures: Sequence[Any]) -> List[int]:
         """Group structures and return labels.

@@ -22,7 +22,7 @@ LAYERS = [
     {"lattice"},
     {"symmetry"},
     {"matcher", "molecule"},
-    {"batch", "store"},
+    {"batch", "store", "transform"},
     {"python"},
 ]
 TEST_ONLY = {"testutil"}

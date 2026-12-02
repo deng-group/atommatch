@@ -91,6 +91,32 @@ m.get_rms_dist(a, b)   # (rms, max_dist) of the best match, or None
 
 Distances are in units of the mean atomic spacing `(V/N)^(1/3)`, like pymatgen.
 
+## Mappings and transformations
+
+`fit` and `get_rms_dist` say whether and how well two structures match.
+`get_transformation` also says how: which site of `b` each site of `a` sits on, and
+the supercell, rotation and translation that take `b` onto `a`.
+
+```python
+tr = m.get_transformation(a, b)   # None if they do not match
+tr.mapping                        # tr.mapping[i]: site of b matched to site i of a
+tr.supercell_matrix               # S: b.make_supercell(S) has a's cell
+tr.rotation                       # R: a.lattice.matrix ≈ S @ b.lattice.matrix @ R.T
+tr.translation                    # t: a.frac_coords[i] ≈ (b.frac_coords[mapping[i]] + n) @ inv(S) + t  (mod 1)
+tr.rms, tr.max_dist               # as get_rms_dist
+m.get_mapping(a, b)               # just the mapping
+```
+
+`a` may be a supercell of `b` (each site of `b` then appears `len(a) / len(b)` times
+in the mapping), but not the other way round. The lowest-RMS match is returned. With
+`ignore_species=True`, sites of different elements may be mapped onto each other.
+
+The mapping refers to the input sites, so the transformation is computed on the cells
+as given, without primitive reduction (pymatgen's `get_transformation` requires
+`primitive_cell=False` for the same reason). It therefore compares more atoms and is
+slower than `fit`, and for a noisy supercell that matches only after its reduction
+averages out the noise, `fit` can be True while `get_transformation` returns None.
+
 ## Comparing many pairs: prepare once
 
 Preparing a structure (primitive cell, Niggli reduction, scaling, cached lattice

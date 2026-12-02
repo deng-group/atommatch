@@ -207,6 +207,14 @@ fn cell_translations(m: &Matrix3<i32>, minv: &Matrix3<f64>) -> Vec<Vector3<f64>>
     out
 }
 
+/// A match, with the lattice and starting translation that produced it (enough to redo it).
+#[derive(Clone, Copy)]
+struct Found {
+    res: MatchResult,
+    m: Matrix3<i32>,
+    t0: Vector3<f64>,
+}
+
 /// Everything about one comparison that does not depend on the candidate lattice.
 struct Pair<'a> {
     a: &'a Prepared,
@@ -278,20 +286,21 @@ impl<'a> Pair<'a> {
     }
 
     /// Assign, refine and test one anchored translation `t0`.
-    fn try_translation(&self, frame: &Frame, t0: &Vector3<f64>, sc: &mut Scratch) -> Option<MatchResult> {
+    /// On a match, also returns the refined translation, and `sc.perm` holds the assignment
+    /// (a failed re-assignment leaves the first pass's result, which is then rejected).
+    fn try_translation(&self, frame: &Frame, t0: &Vector3<f64>, sc: &mut Scratch) -> Option<(MatchResult, Vector3<f64>)> {
         if !frame.assign(t0, &self.order, sc) {
             return None;
         }
-        let (t1, mut rms, mut maxd) = frame.score(t0, sc);
+        let (mut t, mut rms, mut maxd) = frame.score(t0, sc);
         if maxd * maxd > self.tol2 {
             // One re-assignment pass at the refined translation.
+            let t1 = t;
             if frame.assign(&t1, &self.order, sc) {
-                let (_, r2, m2) = frame.score(&t1, sc);
-                rms = r2;
-                maxd = m2;
+                (t, rms, maxd) = frame.score(&t1, sc);
             }
         }
-        (maxd * maxd <= self.tol2).then(|| MatchResult { rms: rms / self.ls, max_dist: maxd / self.ls })
+        (maxd * maxd <= self.tol2).then(|| (MatchResult { rms: rms / self.ls, max_dist: maxd / self.ls }, t))
     }
 
     /// All translations that put an `anchors` site of A on an anchor-species site of B,
@@ -303,8 +312,8 @@ impl<'a> Pair<'a> {
         anchors: &[usize],
         early_exit: bool,
         sc: &mut Scratch,
-        best: &mut Option<MatchResult>,
-    ) -> Option<MatchResult> {
+        best: &mut Option<Found>,
+    ) -> Option<Found> {
         let mut bf = std::mem::take(&mut sc.bf);
         let mut found = None;
         if let Some(frame) = self.frame(m, &mut bf) {
@@ -313,15 +322,17 @@ impl<'a> Pair<'a> {
             let (s, e) = self.anchor_range;
             let targets = (s..e).step_by(self.k);
             for (&k, j) in anchors.iter().flat_map(|k| std::iter::repeat(k).zip(targets.clone())) {
-                let Some(res) = self.try_translation(&frame, &(self.a.frac[k] - frame.bf[j]), sc) else {
+                let t0 = self.a.frac[k] - frame.bf[j];
+                let Some((res, _)) = self.try_translation(&frame, &t0, sc) else {
                     continue;
                 };
+                let hit = Found { res, m: *m, t0 };
                 if early_exit {
-                    found = Some(res);
+                    found = Some(hit);
                     break;
                 }
-                if best.is_none_or(|b| res.rms < b.rms) {
-                    *best = Some(res);
+                if best.is_none_or(|b| res.rms < b.res.rms) {
+                    *best = Some(hit);
                 }
             }
         }
@@ -335,23 +346,54 @@ impl<'a> Pair<'a> {
 /// cells whose compositions differ by an integer factor are matched too, the larger
 /// against supercells of the smaller.
 pub fn match_prepared(a: &Prepared, b: &Prepared, p: &MatchParams, early_exit: bool) -> Option<MatchResult> {
-    if a.key == b.key {
-        return match_cells(a, b, p, early_exit, 1);
+    let found = if a.key == b.key {
+        match_cells(a, b, p, early_exit, 1)
+    } else if !p.attempt_supercell {
+        None
+    } else if let Some(k) = supercell_factor(&a.key, &b.key) {
+        match_cells(a, b, p, early_exit, k)
+    } else {
+        match_cells(b, a, p, early_exit, supercell_factor(&b.key, &a.key)?)
+    };
+    found.map(|f| f.res)
+}
+
+/// The lowest-RMS match of `b` onto `a`, and how the two cells line up.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Alignment {
+    pub result: MatchResult,
+    /// B's lattice times `m` spans the cell matched to A's lattice (a supercell of B when k > 1).
+    pub m: Matrix3<i32>,
+    /// A has `k` times as many sites as B.
+    pub k: usize,
+    /// `a.frac[i] ≈ m⁻¹ (b.frac[perm[i] / k] + n) + t` modulo A's lattice, for some
+    /// lattice vector n of B.
+    pub t: Vector3<f64>,
+    /// `perm[i] / k`: the B site matched to A site `i` (`perm[i] % k`: which of its images).
+    pub perm: Vec<usize>,
+}
+
+/// Like `match_prepared` without early exit, for `a` with k >= 1 times the sites of `b`
+/// (supercells are tried whatever `p.attempt_supercell` says), returning the alignment.
+pub fn align(a: &Prepared, b: &Prepared, p: &MatchParams) -> Option<Alignment> {
+    let k = supercell_factor(&a.key, &b.key)?;
+    let found = match_cells(a, b, p, false, k)?;
+    if a.frac.is_empty() {
+        return Some(Alignment { result: found.res, m: found.m, k, t: found.t0, perm: Vec::new() });
     }
-    if !p.attempt_supercell {
-        return None;
-    }
-    if let Some(k) = supercell_factor(&a.key, &b.key) {
-        return match_cells(a, b, p, early_exit, k);
-    }
-    let k = supercell_factor(&b.key, &a.key)?;
-    match_cells(b, a, p, early_exit, k)
+    // Redo the best translation to recover its assignment and refined translation.
+    let pair = Pair::new(a, b, p, k);
+    let (mut bf, mut sc) = (Vec::new(), Scratch::default());
+    let frame = pair.frame(&found.m, &mut bf)?;
+    let (result, t) = pair.try_translation(&frame, &found.t0, &mut sc)?;
+    Some(Alignment { result, m: found.m, k, t, perm: sc.perm })
 }
 
 /// Match `b`, as supercells of volume `k`, onto `a` (which has k times B's sites).
-fn match_cells(a: &Prepared, b: &Prepared, p: &MatchParams, early_exit: bool, k: usize) -> Option<MatchResult> {
+fn match_cells(a: &Prepared, b: &Prepared, p: &MatchParams, early_exit: bool, k: usize) -> Option<Found> {
     if a.frac.is_empty() {
-        return Some(MatchResult { rms: 0.0, max_dist: 0.0 });
+        let res = MatchResult { rms: 0.0, max_dist: 0.0 };
+        return Some(Found { res, m: Matrix3::identity(), t0: Vector3::zeros() });
     }
     let lattices = if k == 1 { candidate_lattices(a, b, p) } else { candidate_supercells(a, b, p, k) };
     if lattices.is_empty() {

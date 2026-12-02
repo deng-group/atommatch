@@ -163,10 +163,12 @@ def test_molecule_index():
 # this list and docs/api.md in the same commit.
 PUBLIC_API = {
     "Index": ["add", "load", "query", "query_first", "save"],
-    "Matcher": ["fit", "fit_matrix", "get_rms_dist", "get_rms_matrix", "group_labels", "group_structures", "prepare"],
+    "Matcher": ["fit", "fit_matrix", "get_mapping", "get_rms_dist", "get_rms_matrix", "get_transformation", "group_labels",
+                "group_structures", "prepare"],
     "MoleculeMatcher": ["fit", "fit_matrix", "get_rmsd", "get_rmsd_matrix", "group_labels", "group_structures", "prepare"],
     "PreparedMolecule": ["composition"],
     "PreparedStructure": ["composition"],
+    "Transformation": ["mapping", "max_dist", "rms", "rotation", "supercell_matrix", "translation"],
     "to_raw": None,
     "to_raw_molecule": None,
 }
