@@ -1,0 +1,6 @@
+# Design limits (AGENTS.md, rule 6); CI runs clippy with -D warnings.
+too-many-lines-threshold = 60
+too-many-arguments-threshold = 6
+# Counts every block, including `impl` and `mod`: a method or test may nest 3 levels
+# inside its body, a free function 4.
+excessive-nesting-threshold = 5

@@ -23,6 +23,12 @@ python = ["pyo3", "numpy"]
 # Switches that turn off single optimisations, for benchmarks/ablation.py only.
 ablation = []
 
+# Design limits (AGENTS.md, rule 6); thresholds in clippy.toml. CI denies warnings.
+[lints.clippy]
+too_many_lines = "warn"
+excessive_nesting = "warn"
+allow_attributes_without_reason = "warn"
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

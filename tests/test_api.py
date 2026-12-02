@@ -155,3 +155,29 @@ def test_molecule_index():
     probe.rotate(50, "y")
     assert idx.query(probe) == [1]
     assert idx.query_first([probe, molecule("C2H6")]) == [1, None]
+
+
+# ---------------------------------------------------------------- public surface
+
+# The public API (AGENTS.md, rule 9). Adding a name is a deliberate API change: update
+# this list and docs/api.md in the same commit.
+PUBLIC_API = {
+    "Index": ["add", "load", "query", "query_first", "save"],
+    "Matcher": ["fit", "fit_matrix", "get_rms_dist", "get_rms_matrix", "group_labels", "group_structures", "prepare"],
+    "MoleculeMatcher": ["fit", "fit_matrix", "get_rmsd", "get_rmsd_matrix", "group_labels", "group_structures", "prepare"],
+    "PreparedMolecule": ["composition"],
+    "PreparedStructure": ["composition"],
+    "to_raw": None,
+    "to_raw_molecule": None,
+}
+
+
+def test_public_api_is_unchanged():
+    import inspect
+
+    assert sorted(atommatch.__all__) == sorted(PUBLIC_API)
+    for name, members in PUBLIC_API.items():
+        obj = getattr(atommatch, name)
+        if members is not None:
+            assert inspect.isclass(obj)
+            assert sorted(a for a in vars(obj) if not a.startswith("_")) == members, name

@@ -5,6 +5,23 @@ on:
   pull_request:
 
 jobs:
+  # Design limits (AGENTS.md, rules 1, 6 and 9): sizes and nesting via clippy
+  # (thresholds in clippy.toml), file length and dependency direction via the script.
+  design:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: File length and dependency direction
+        run: python3 scripts/check_design.py
+      - name: Clippy (core with ablation switches)
+        run: cargo clippy --release --all-targets --no-default-features --features ablation -- -D warnings
+      - name: Clippy (Python bindings)
+        run: cargo clippy --release --all-targets -- -D warnings
+
   test:
     runs-on: ubuntu-latest
     steps:
