@@ -32,3 +32,13 @@ allow_attributes_without_reason = "warn"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Checks and tests (`cargo test --profile quick`, `maturin develop --profile quick`):
+# optimised like release, so tests run at full speed, but compiled in parallel and
+# without link-time optimisation, which makes rebuilds several times faster. Published
+# wheels use the release profile.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
