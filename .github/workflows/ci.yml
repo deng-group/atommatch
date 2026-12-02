@@ -9,6 +9,8 @@ jobs:
   # (thresholds in clippy.toml), file length and dependency direction via the script.
   design:
     runs-on: ubuntu-latest
+    # Normal runs take under 3 minutes; a hung step (e.g. a tool download) fails here.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -24,6 +26,8 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    # Normal runs take under 3 minutes; a hung step (e.g. a tool download) fails here.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
