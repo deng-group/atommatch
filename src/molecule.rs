@@ -265,7 +265,7 @@ pub fn match_mol(a: &PreparedMol, b: &PreparedMol, p: &MolParams, early_exit: bo
     // anchor deviates by <= sqrt(n)*tol and an anchor pair's distance changes by
     // <= d1 + d2 <= sqrt(2)*sqrt(n)*tol.
     let delta0 = if p.disabled.has(Technique::MolSeedWindow) { f64::INFINITY } else { p.rmsd_tol * nf.sqrt() };
-    let mut best = f64::INFINITY;
+    let mut search = Search { a, b, p, early_exit, best: f64::INFINITY };
     // `fit` uses the window (a true match keeps every atom within sqrt(n)*tol);
     // `get_rmsd` searches all seeds so it is not biased by the tolerance.
     let windows: &[f64] = if early_exit { &[delta0] } else { &[f64::INFINITY] };
@@ -273,14 +273,15 @@ pub fn match_mol(a: &PreparedMol, b: &PreparedMol, p: &MolParams, early_exit: bo
         for (k, &(a1, a2)) in sets.iter().enumerate() {
             // `fit`: the first anchor pair settles clear non-matches; further pairs are
             // only tried after a near miss (best RMSD within 1.5x the tolerance).
-            if early_exit && k > 0 && best > 2.25 * tol_ss {
+            if early_exit && k > 0 && search.best > 2.25 * tol_ss {
                 break;
             }
-            if let Some(r) = search(a, b, p, early_exit, a1, a2, delta, &mut best) {
+            if let Some(r) = search.run(a1, a2, delta) {
                 return Some(r);
             }
         }
     }
+    let best = search.best;
     if best.is_finite() {
         let rmsd = (best / nf).sqrt();
         if early_exit && rmsd > p.rmsd_tol {
@@ -292,57 +293,55 @@ pub fn match_mol(a: &PreparedMol, b: &PreparedMol, p: &MolParams, early_exit: bo
     }
 }
 
-/// One pass over rotation seeds; returns early on an accepted match when `early_exit`.
-#[allow(clippy::too_many_arguments)]
-fn search(
-    a: &PreparedMol,
-    b: &PreparedMol,
-    p: &MolParams,
+/// Rotation search of `b` onto `a`, keeping the best sum of squared deviations.
+struct Search<'a> {
+    a: &'a PreparedMol,
+    b: &'a PreparedMol,
+    p: &'a MolParams,
     early_exit: bool,
-    a1: usize,
-    a2: Option<usize>,
-    delta: f64,
-    best: &mut f64,
-) -> Option<f64> {
-    let nf = a.pos.len() as f64;
-    let tol_ss = p.rmsd_tol * p.rmsd_tol * nf;
-    let (s1, e1) = group_of(a, a1);
-    let mut cost = Vec::new();
-    let mirrors: &[f64] = if p.allow_reflection { &[1.0, -1.0] } else { &[1.0] };
-    for &sign in mirrors {
-        let b_pos: Vec<Vector3<f64>> = b.pos.iter().map(|q| q * sign).collect();
-        let r1 = a.pos[a1].norm();
-        for j1 in s1..e1 {
-            if (b_pos[j1].norm() - r1).abs() > delta {
-                continue;
-            }
-            let seeds: Vec<Matrix3<f64>> = match a2 {
-                None => vec![align(&b_pos[j1], &a.pos[a1])],
-                Some(a2) => {
-                    let fa = frame(&a.pos[a1], &a.pos[a2]).unwrap();
-                    let (s2, e2) = group_of(a, a2);
-                    let d12 = (a.pos[a1] - a.pos[a2]).norm();
-                    let r2 = a.pos[a2].norm();
-                    (s2..e2)
-                        .filter(|&j2| j2 != j1)
-                        .filter(|&j2| (b_pos[j2].norm() - r2).abs() <= delta)
-                        .filter(|&j2| ((b_pos[j1] - b_pos[j2]).norm() - d12).abs() <= std::f64::consts::SQRT_2 * delta)
-                        .filter_map(|j2| frame(&b_pos[j1], &b_pos[j2]).map(|fb| fa * fb.transpose()))
-                        .collect()
-                }
-            };
-            for r0 in seeds {
-                let ss = refine(a, &b_pos, r0, &mut cost);
-                if ss < *best {
-                    *best = ss;
-                }
-                if early_exit && *best <= tol_ss {
-                    return Some((*best / nf).sqrt());
+    best: f64,
+}
+
+impl Search<'_> {
+    /// One pass over the rotation seeds of anchor `a1` (and `a2`) within window `delta`;
+    /// returns the RMSD of an accepted match at once when `early_exit`.
+    fn run(&mut self, a1: usize, a2: Option<usize>, delta: f64) -> Option<f64> {
+        let (a, p) = (self.a, self.p);
+        let nf = a.pos.len() as f64;
+        let tol_ss = p.rmsd_tol * p.rmsd_tol * nf;
+        let (s1, e1) = group_of(a, a1);
+        let mut cost = Vec::new();
+        let mirrors: &[f64] = if p.allow_reflection { &[1.0, -1.0] } else { &[1.0] };
+        for &sign in mirrors {
+            let b_pos: Vec<Vector3<f64>> = self.b.pos.iter().map(|q| q * sign).collect();
+            let r1 = a.pos[a1].norm();
+            let starts = (s1..e1).filter(|&j1| (b_pos[j1].norm() - r1).abs() <= delta);
+            for r0 in starts.flat_map(|j1| seeds(a, &b_pos, (a1, a2), j1, delta)) {
+                self.best = self.best.min(refine(a, &b_pos, r0, &mut cost));
+                if self.early_exit && self.best <= tol_ss {
+                    return Some((self.best / nf).sqrt());
                 }
             }
         }
+        None
     }
-    None
+}
+
+/// Rotations taking B's site `j1` (and a partner of anchor `a2`, if any) onto A's anchors.
+/// Partners must keep their distance from the centre within `delta` and their distance
+/// from `j1` within sqrt(2)*delta.
+fn seeds(a: &PreparedMol, b_pos: &[Vector3<f64>], (a1, a2): (usize, Option<usize>), j1: usize, delta: f64) -> Vec<Matrix3<f64>> {
+    let Some(a2) = a2 else { return vec![align(&b_pos[j1], &a.pos[a1])] };
+    let fa = frame(&a.pos[a1], &a.pos[a2]).unwrap();
+    let (s2, e2) = group_of(a, a2);
+    let d12 = (a.pos[a1] - a.pos[a2]).norm();
+    let r2 = a.pos[a2].norm();
+    (s2..e2)
+        .filter(|&j2| j2 != j1)
+        .filter(|&j2| (b_pos[j2].norm() - r2).abs() <= delta)
+        .filter(|&j2| ((b_pos[j1] - b_pos[j2]).norm() - d12).abs() <= std::f64::consts::SQRT_2 * delta)
+        .filter_map(|j2| frame(&b_pos[j1], &b_pos[j2]).map(|fb| fa * fb.transpose()))
+        .collect()
 }
 
 pub fn fit_mol(a: &PreparedMol, b: &PreparedMol, p: &MolParams) -> bool {
