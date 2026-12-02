@@ -38,6 +38,13 @@ pub fn shifts(r: i32) -> impl Iterator<Item = Vector3<f64>> {
     (0..w * w * w).map(move |c| Vector3::new((c / (w * w) - r) as f64, (c / w % w - r) as f64, (c % w - r) as f64))
 }
 
+/// Inverse of a unimodular integer matrix; None if `m` is not unimodular.
+pub fn integer_inverse(m: &Matrix3<i32>) -> Option<Matrix3<i32>> {
+    let inv = m.map(f64::from).try_inverse()?;
+    let rounded = inv.map(f64::round);
+    ((inv - rounded).abs().max() < 1e-9).then(|| rounded.map(|e| e as i32))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

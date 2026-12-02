@@ -26,7 +26,7 @@ const OUTSIDE_SCREEN: f64 = 1e6;
 /// Starts from rounding and only scans neighbour images when the rounded image is
 /// further than `screen2` (where exactness matters for the accept/reject decision).
 #[inline]
-fn min_image(df: &Vector3<f64>, u: &Matrix3<f64>, screen2: f64, exact: bool) -> (f64, Vector3<f64>) {
+pub fn min_image(df: &Vector3<f64>, u: &Matrix3<f64>, screen2: f64, exact: bool) -> (f64, Vector3<f64>) {
     let r = df.map(|e| e - e.round());
     let c = u * r;
     let mut best = c.norm_squared();
@@ -42,6 +42,19 @@ fn min_image(df: &Vector3<f64>, u: &Matrix3<f64>, screen2: f64, exact: bool) -> 
         }
     }
     (best, best_r)
+}
+
+/// Whether rounding fractional displacements gives the minimum image for every
+/// displacement of squared length up to `screen2` under basis `u`.
+pub fn rounding_is_exact(u: &Matrix3<f64>, screen2: f64) -> bool {
+    // |x| <= screen and screen <= h_min/2 imply |r_i| <= 1/2, i.e. rounding is exact.
+    match u.try_inverse() {
+        Some(ui) => {
+            let rmax = (0..3).map(|i| ui.row(i).norm()).fold(0.0, f64::max);
+            screen2 * 4.0 * rmax * rmax <= 1.0
+        }
+        None => false,
+    }
 }
 
 struct Frame<'a> {
@@ -190,7 +203,7 @@ impl Frame<'_> {
 
 /// Lattice vectors of B (integer, in B's basis) inside the supercell spanned by the
 /// columns of `m`: one per coset of the supercell lattice, |det m| of them.
-fn cell_translations(m: &Matrix3<i32>, minv: &Matrix3<f64>) -> Vec<Vector3<f64>> {
+pub fn cell_translations(m: &Matrix3<i32>, minv: &Matrix3<f64>) -> Vec<Vector3<f64>> {
     // The cell m [0,1)^3 lies within [lo, hi] on each axis.
     let lo: [i32; 3] = std::array::from_fn(|i| m.row(i).iter().filter(|&&e| e < 0).sum());
     let hi: [i32; 3] = std::array::from_fn(|i| m.row(i).iter().filter(|&&e| e > 0).sum());
@@ -264,14 +277,7 @@ impl<'a> Pair<'a> {
         let lb = self.b.lattice * mf;
         let gavg = (self.ga + lb.transpose() * lb) * 0.5;
         let u = gavg.cholesky()?.l().transpose();
-        // |x| <= screen and screen <= h_min/2 imply |r_i| <= 1/2, i.e. rounding is exact.
-        let exact = !self.disabled.has(Technique::ExactRounding) && match u.try_inverse() {
-            Some(ui) => {
-                let rmax = (0..3).map(|i| ui.row(i).norm()).fold(0.0, f64::max);
-                self.screen2 * 4.0 * rmax * rmax <= 1.0
-            }
-            None => false,
-        };
+        let exact = !self.disabled.has(Technique::ExactRounding) && rounding_is_exact(&u, self.screen2);
         bf.clear();
         if self.k == 1 {
             bf.extend(self.b.frac.iter().map(|f| minv * f));

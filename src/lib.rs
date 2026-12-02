@@ -15,4 +15,6 @@ pub mod xtal;
 pub(crate) mod testutil;
 
 #[cfg(feature = "python")]
+mod pyconv;
+#[cfg(feature = "python")]
 mod python;

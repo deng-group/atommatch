@@ -23,6 +23,7 @@ LAYERS = [
     {"symmetry"},
     {"matcher", "molecule"},
     {"batch", "store", "transform"},
+    {"pyconv"},
     {"python"},
 ]
 TEST_ONLY = {"testutil"}

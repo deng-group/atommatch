@@ -5,7 +5,7 @@
 use crate::lattice::MatchParams;
 use crate::matcher::{align, MatchResult};
 use crate::structure::{prepare_cell, PrepOptions};
-use crate::xtal::{wrap, Xtal};
+use crate::xtal::{integer_inverse, wrap, Xtal};
 use nalgebra::{Matrix3, Vector3};
 
 /// Relation between A and B (A has k >= 1 times B's sites), in the input bases.
@@ -42,13 +42,6 @@ pub fn transformation(a: &Xtal, b: &Xtal, opt: &PrepOptions, p: &MatchParams) ->
         mapping[ra.order[i]] = rb.order[e / al.k];
     }
     Some(Transformation { supercell, translation, rotation, mapping, result: al.result })
-}
-
-/// Inverse of a unimodular integer matrix.
-fn integer_inverse(m: &Matrix3<i32>) -> Option<Matrix3<i32>> {
-    let inv = m.map(f64::from).try_inverse()?;
-    let rounded = inv.map(f64::round);
-    ((inv - rounded).abs().max() < 1e-9).then(|| rounded.map(|e| e as i32))
 }
 
 /// Orthogonal part (polar decomposition) of the map taking lattice `from` to `to`
